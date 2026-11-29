@@ -1788,6 +1788,17 @@ export const data = {
     return rows[0] ?? null;
   },
 
+  /** Save the rep's free-text notes on a company they own. */
+  async updateCompanyNotes(ctx: AuthContext, companyId: string, notes: string) {
+    const target = await this.getCompanyInScope(ctx, companyId);
+    if (!target) throw new NotFoundError("Company not found in scope");
+    const db = getDb();
+    await db
+      .update(company)
+      .set({ notes: notes.trim() || null, updatedAt: new Date() })
+      .where(eq(company.id, companyId));
+  },
+
   /** A contact in the caller's distributor, or null. */
   async getContactInScope(ctx: AuthContext, contactId: string) {
     const distributorId = requireDistributorScope(ctx);

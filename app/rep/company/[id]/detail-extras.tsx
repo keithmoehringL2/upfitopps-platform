@@ -7,6 +7,7 @@ import {
   updateContactAction,
   removeContactAction,
   setContactDecisionMakerAction,
+  saveCompanyNotesAction,
   addOpportunityAction,
   updateOpportunityAction,
   setOpportunityStatusAction,
@@ -40,6 +41,44 @@ const H3: React.CSSProperties = {
 };
 
 const blank: ContactFields = { firstName: "", lastName: "", email: "", phone: "", title: "", isDecisionMaker: false };
+
+export function CompanyNotes({ companyId, initial }: { companyId: string; initial: string | null }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [value, setValue] = useState(initial ?? "");
+  const [saved, setSaved] = useState(initial ?? "");
+  const dirty = value !== saved;
+
+  function save() {
+    start(async () => {
+      const res = await saveCompanyNotesAction(companyId, value);
+      if (res.error) showToast(res.error);
+      else { setSaved(value); showToast("Notes saved."); router.refresh(); }
+    });
+  }
+
+  return (
+    <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <h3 style={H3}>
+        <i className="ph-duotone ph-note-pencil" style={{ fontSize: 26 }} />
+        <span>Notes</span>
+      </h3>
+      <textarea
+        className="input"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        rows={3}
+        placeholder="Notes about this company — context, history, anything useful for the next call."
+        style={{ fontSize: 15, lineHeight: 1.5, resize: "vertical", minHeight: 84 }}
+      />
+      {dirty && (
+        <button type="button" disabled={pending} onClick={save} className="btn btn-primary" style={{ alignSelf: "flex-start", minHeight: 44 }}>
+          {pending ? "Saving…" : "Save notes"}
+        </button>
+      )}
+    </section>
+  );
+}
 
 export function ContactsSection({ companyId, contacts }: { companyId: string; contacts: ContactRow[] }) {
   const [adding, setAdding] = useState(false);

@@ -231,6 +231,10 @@ export const company = pgTable(
     industryPrimary: text("industry_primary"),
     industrySub: text("industry_sub"),
     description: text("description"),
+    // Free-text notes a rep keeps on the company (shown at the top of the record).
+    // Separate from `description` (which import/data-prep manages) so a re-import
+    // never overwrites a rep's notes.
+    notes: text("notes"),
 
     totalVehicles: integer("total_vehicles"),
     truckCount: integer("truck_count"),

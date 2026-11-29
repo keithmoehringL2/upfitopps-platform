@@ -5,7 +5,7 @@ import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { LogOutcomeForm } from "./log-form";
-import { ContactsSection, OpportunitiesSection } from "./detail-extras";
+import { CompanyNotes, ContactsSection, OpportunitiesSection } from "./detail-extras";
 
 export default async function RepCompanyPage({
   params,
@@ -144,6 +144,9 @@ export default async function RepCompanyPage({
             </a>
           </div>
         </div>
+
+        {/* Notes — rep-editable, at the top of the record */}
+        <CompanyNotes companyId={company.id} initial={company.notes} />
 
         {/* Attempts / Last / Next */}
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>

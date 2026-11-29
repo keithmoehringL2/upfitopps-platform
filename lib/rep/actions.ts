@@ -135,9 +135,21 @@ export async function getLeaderboardAction(
   return data.getLeaderboard(ctx, period);
 }
 
-// ───────────────────────── Contacts + quote ──────────────────────────────
+// ───────────────────────── Company notes, contacts, opps ─────────────────
 
 type RepResult = { ok?: true; error?: string };
+
+export async function saveCompanyNotesAction(companyId: string, notes: string): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  try {
+    await data.updateCompanyNotes(ctx, companyId, notes);
+    revalidatePath(`/rep/company/${companyId}`);
+    return { ok: true };
+  } catch {
+    return { error: "Could not save notes." };
+  }
+}
 
 export type ContactFields = {
   firstName: string;
