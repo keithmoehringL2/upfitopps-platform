@@ -8,13 +8,14 @@ import { getDaySnapshot, getSkipped } from "@/lib/rep/session-state";
 import { QueueList, type QueueRow } from "./queue-list";
 import { FollowUps, type Reminder } from "./follow-ups";
 import { CustomersList, type CustomerRow } from "./customers-list";
+import { OpportunitiesList, type OpenOpportunityRow } from "./opportunities-list";
 import { ZipSearch } from "./zip-search";
 import { LeadersPanel, type Board } from "./leaders-panel";
 import { CategoryPanel, type PanelCounter } from "./category-panel";
 import { BrandMark } from "@/app/brand-mark";
 
-export type PanelKey = "followups" | "prospects" | "customers" | "zip" | "leaders";
-const CARD_PANELS: PanelKey[] = ["followups", "prospects", "customers", "zip", "leaders"];
+export type PanelKey = "followups" | "prospects" | "opportunities" | "customers" | "zip" | "leaders";
+const CARD_PANELS: PanelKey[] = ["followups", "prospects", "opportunities", "customers", "zip", "leaders"];
 
 function panelFromUrl(): PanelKey | null {
   if (typeof window === "undefined") return null;
@@ -37,6 +38,7 @@ interface Props {
   followUpsDue: Reminder[];
   followUpsUpcoming: Reminder[];
   customersDue: CustomerRow[];
+  openOpportunities: OpenOpportunityRow[];
   leaderboardEnabled: boolean;
   initialBoard: Board;
   zipApiKey?: string;
@@ -47,7 +49,7 @@ export function RepHome(props: Props) {
   const {
     distributorName, logoUrl, primaryColor, secondaryColor, userEmail, dateLine, repName,
     progress, queue, doneIds, firstOpenId,
-    followUpsDue, followUpsUpcoming, customersDue,
+    followUpsDue, followUpsUpcoming, customersDue, openOpportunities,
     leaderboardEnabled, initialBoard, zipApiKey, initialPanel,
   } = props;
 
@@ -162,6 +164,16 @@ export function RepHome(props: Props) {
           onClick={() => open("prospects")}
         />
         <Card
+          icon="ph-flag-banner"
+          title="Opportunities"
+          description="Work your open deals through to close."
+          number={openOpportunities.length}
+          numberLabel="OPEN"
+          status={openOpportunities.length > 0 ? `${openOpportunities.length} open` : "No open opportunities"}
+          fill="color-mix(in srgb, var(--color-accent-2-500, #fc4c02) 14%, var(--bg))"
+          onClick={() => open("opportunities")}
+        />
+        <Card
           icon="ph-user-check"
           title="Customers"
           description="Check in with these past customers."
@@ -254,6 +266,17 @@ export function RepHome(props: Props) {
           }
         >
           <CustomersList due={customersDue} doneIds={doneIds} />
+        </CategoryPanel>
+      )}
+
+      {panel === "opportunities" && (
+        <CategoryPanel
+          icon="ph-flag-banner"
+          title="Opportunities"
+          description="Your open deals — tap one to work it on its company record."
+          onClose={close}
+        >
+          <OpportunitiesList rows={openOpportunities} />
         </CategoryPanel>
       )}
 

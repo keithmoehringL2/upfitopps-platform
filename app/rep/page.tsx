@@ -2,7 +2,7 @@ import { requireRep, getCurrentUser } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import { RepHome, type PanelKey } from "./rep-home";
 
-const PANELS = ["followups", "prospects", "customers", "zip", "leaders"];
+const PANELS = ["followups", "prospects", "opportunities", "customers", "zip", "leaders"];
 
 // Rep home — three category cards (Follow Ups / Prospects / Customers) over a
 // floating bottom nav, each card opening a full-screen panel. The daily email
@@ -13,7 +13,7 @@ export default async function RepQueuePage({
   searchParams: Promise<{ panel?: string }>;
 }) {
   const ctx = await requireRep();
-  const [queue, progress, distributor, user, followUps, doneIds, board] = await Promise.all([
+  const [queue, progress, distributor, user, followUps, doneIds, board, openOpportunities] = await Promise.all([
     data.listRepQueue(ctx),
     data.getRepDayProgress(ctx),
     data.getDistributorById(ctx.distributorId!),
@@ -21,6 +21,7 @@ export default async function RepQueuePage({
     data.listFollowUps(ctx),
     data.listCompaniesWorkedToday(ctx),
     data.getLeaderboard(ctx, "week"),
+    data.listOpenOpportunities(ctx),
   ]);
 
   const { panel } = await searchParams;
@@ -78,6 +79,7 @@ export default async function RepQueuePage({
       followUpsDue={followUpsDue}
       followUpsUpcoming={followUpsUpcoming}
       customersDue={customersDue}
+      openOpportunities={openOpportunities}
       leaderboardEnabled={board !== null}
       initialBoard={board}
       zipApiKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}

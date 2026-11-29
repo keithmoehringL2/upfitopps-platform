@@ -2068,6 +2068,23 @@ export const data = {
     await db.update(company).set(patch).where(eq(company.id, companyId));
   },
 
+  /** A rep's open opportunities (manager: all open in the distributor), newest
+   *  first, with the company name for the dashboard Opportunities queue. */
+  async listOpenOpportunities(ctx: AuthContext) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    const where =
+      ctx.role === "rep"
+        ? and(eq(opportunity.distributorId, distributorId), eq(opportunity.status, "open"), eq(opportunity.ownerUserId, ctx.userId))
+        : and(eq(opportunity.distributorId, distributorId), eq(opportunity.status, "open"));
+    return db
+      .select({ id: opportunity.id, companyId: opportunity.companyId, companyName: company.name, city: company.city, name: opportunity.name, amount: opportunity.amount, createdAt: opportunity.createdAt })
+      .from(opportunity)
+      .innerJoin(company, eq(opportunity.companyId, company.id))
+      .where(where)
+      .orderBy(desc(opportunity.createdAt));
+  },
+
   /**
    * Team leaderboard for the rep's own queue — aggregate per-rep rankings only
    * (no company names or contacts), gated by the distributor's leaderboard
