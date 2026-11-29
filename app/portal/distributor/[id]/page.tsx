@@ -75,7 +75,7 @@ export default async function PortalDistributorPage({
                   <td style={{ textAlign: "right" }}>{pctStr(r.mor)}</td>
                   <td style={{ textAlign: "right" }}>{r.dmr}</td>
                   <td style={{ textAlign: "right" }}>{r.opp}</td>
-                  <td style={{ textAlign: "right" }}>{r.q}</td>
+                  <td style={{ textAlign: "right" }}>{r.w}</td>
                 </tr>
               ))}
             </tbody>

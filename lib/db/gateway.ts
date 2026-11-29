@@ -9,6 +9,7 @@ import {
   importBatch,
   importChange,
   interaction,
+  opportunity,
   manufacturer,
   manufacturerProgram,
   programDistributor,
@@ -111,6 +112,10 @@ async function writeAudit(
 // to the outer `company` row, so use it inside a select/where over `company`.
 const hasDecisionMakerSql = sql<boolean>`exists (select 1 from ${contact} where ${contact.companyId} = ${company.id} and ${contact.isDecisionMaker})`;
 
+// A company has "won" (converted) when it has at least one won opportunity. Used
+// for the manufacturer conversion KPI — a count only, never an amount.
+const hasWonOpportunitySql = sql<boolean>`exists (select 1 from ${opportunity} where ${opportunity.companyId} = ${company.id} and ${opportunity.status} = 'won')`;
+
 /** Fetch the distributor's current data the import dry-run validates against. */
 async function buildImportContext(distributorId: string): Promise<DryRunContext> {
   const db = getDb();
@@ -180,7 +185,7 @@ type CohortCompany = {
   industryPrimary: string | null;
   lifecycleState: string;
   hasDm: boolean;
-  quoted: boolean;
+  won: boolean;
   totalVehicles: number | null;
 };
 type CohortInteraction = { companyId: string; outcome: string; createdAt: Date };
@@ -199,8 +204,8 @@ function mfrMetrics(companies: CohortCompany[], ints: CohortInteraction[]) {
   const pdm = companies.filter((c) => c.hasDm).length;
   const dmr = companies.filter((c) => (byCompany.get(c.id) ?? []).some((i) => i.outcome === "decision_maker")).length;
   const opp = companies.filter((c) => c.lifecycleState === "opp").length;
-  const q = companies.filter((c) => c.quoted).length;
-  return { N, A, E, pdm, dmr, opp, q, mor: N ? A / N : 0 };
+  const w = companies.filter((c) => c.won).length;
+  return { N, A, E, pdm, dmr, opp, w, mor: N ? A / N : 0 };
 }
 
 /** 12 weekly buckets ending today: weekly attempts + cumulative outreach rate. */
@@ -280,7 +285,7 @@ async function fetchCohort(scoped: Awaited<ReturnType<typeof fetchMfrScope>>["sc
       industryPrimary: company.industryPrimary,
       lifecycleState: company.lifecycleState,
       hasDm: hasDecisionMakerSql,
-      quoted: sql<boolean>`${company.quoteCount} > 0`,
+      won: hasWonOpportunitySql,
       totalVehicles: company.totalVehicles,
     })
     .from(company)
@@ -338,6 +343,13 @@ function addDaysFromISO(dateISO: string, days: number): string {
   const d = new Date(dateISO + "T00:00:00Z");
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+// Normalize a free-text opportunity amount ("$12,500" / "12500") to a numeric
+// string for the numeric column, or null when blank/invalid.
+function cleanAmount(v: string | number | null | undefined): string | null {
+  if (v == null || v === "") return null;
+  const n = parseFloat(String(v).replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(n) ? n.toFixed(2) : null;
 }
 function startOfTodayUTC(): Date {
   const d = new Date();
@@ -631,7 +643,7 @@ export const data = {
     for (const s of scoped) if (s.regionalRepUserId) repMap.set(s.regionalRepUserId, s.regionalRepName ?? s.regionalRepEmail ?? "Regional rep");
     const regionalReps = [...repMap.entries()].map(([id, name]) => ({ id, name }));
 
-    let byRep: { repName: string; distributors: number; N: number; mor: number; dmr: number; opp: number; q: number }[] | null = null;
+    let byRep: { repName: string; distributors: number; N: number; mor: number; dmr: number; opp: number; w: number }[] | null = null;
     if (role === "mfr_leadership" && !repFilter) {
       const groups = new Map<string, { name: string; distIds: Set<string> }>();
       for (const s of scoped) {
@@ -643,7 +655,7 @@ export const data = {
         const cs = [...g.distIds].flatMap((d) => compsByDist.get(d) ?? []);
         const is = cs.flatMap((c) => intsByCompany.get(c.id) ?? []);
         const m = mfrMetrics(cs, is);
-        return { repName: g.name, distributors: g.distIds.size, N: m.N, mor: m.mor, dmr: m.dmr, opp: m.opp, q: m.q };
+        return { repName: g.name, distributors: g.distIds.size, N: m.N, mor: m.mor, dmr: m.dmr, opp: m.opp, w: m.w };
       }).sort((a, b) => b.N - a.N);
     }
 
@@ -675,7 +687,7 @@ export const data = {
       { label: "DMs identified", value: totals.pdm },
       { label: "DMs reached", value: totals.dmr },
       { label: "Opportunities", value: totals.opp },
-      { label: "Companies quoted", value: totals.q },
+      { label: "Companies won", value: totals.w },
     ].map((s) => ({ ...s, pct: totals.N ? Math.round((s.value / totals.N) * 100) : 0 }));
 
     const intsByCompany = new Map<string, CohortInteraction[]>();
@@ -687,7 +699,7 @@ export const data = {
       const m = mfrMetrics(cs, is);
       const fleet = cs.map((c) => c.totalVehicles).filter((v): v is number => v != null);
       const avgFleet = fleet.length ? Math.round(fleet.reduce((a, b) => a + b, 0) / fleet.length) : 0;
-      return { industry, N: m.N, avgFleet, mor: m.mor, dmr: m.dmr, opp: m.opp, q: m.q };
+      return { industry, N: m.N, avgFleet, mor: m.mor, dmr: m.dmr, opp: m.opp, w: m.w };
     }).sort((a, b) => b.N - a.N);
 
     const meta = mine[0];
@@ -974,6 +986,8 @@ export const data = {
       await tx.delete(interaction).where(eq(interaction.distributorId, id));
       // 3b. contact → references company + distributor + user
       await tx.delete(contact).where(eq(contact.distributorId, id));
+      // 3c. opportunity → references company + distributor + user
+      await tx.delete(opportunity).where(eq(opportunity.distributorId, id));
       // 4. company → references distributor + user + program
       await tx.delete(company).where(eq(company.distributorId, id));
       // 5. program_distributor → the distributor's program participation
@@ -1543,8 +1557,6 @@ export const data = {
       notInterested?: boolean;
       /** Explicit follow-up in days from today; overrides the outcome cadence. */
       followUpDays?: number | null;
-      /** Flag an opportunity — the prospect leaves the cold queue. */
-      opportunity?: boolean;
       /** Remove from outreach (reversible) or mark do-not-contact (permanent). */
       remove?: "remove" | "dnc" | null;
     },
@@ -1607,9 +1619,6 @@ export const data = {
 
     if (input.remove) {
       attemptCount = 0;
-    } else if (input.opportunity) {
-      // Becomes an opportunity (lifecycle set below) — leaves the queue.
-      attemptCount = 0;
     } else if (input.outcome === "wrong_number") {
       // Data-quality — parked far out until corrected; not an attempt. Alerted.
       nextEligibleDate = addDaysISO(3650);
@@ -1653,7 +1662,6 @@ export const data = {
       updatedAt: new Date(),
     };
     if (bumpQueue) patch.queuedAt = new Date();
-    if (input.opportunity) patch.lifecycleState = "opp";
     if (input.remove) patch.suppressed = input.remove;
 
     await db.update(company).set(patch).where(eq(company.id, input.companyId));
@@ -1923,17 +1931,141 @@ export const data = {
     return { id: row.id, created: true };
   },
 
-  /** Record that a quote was sent (increments the company's quote count). */
-  async recordQuote(ctx: AuthContext, companyId: string) {
-    const target = await this.getCompanyInScope(ctx, companyId);
+  // ── Opportunities (sales opportunities at a company) ────────────────────────
+  // Company-owned child records. Their statuses drive the company lifecycle via
+  // recomputeCompanyLifecycle: an open opp pulls the company out of the Prospects
+  // queue; a won opp makes it a customer; all-closed-none-won returns it to
+  // Prospects after the manager's re-entry delay. Amounts are internal — never
+  // surfaced in the manufacturer aggregate read model.
+
+  async getOpportunityInScope(ctx: AuthContext, opportunityId: string) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(opportunity)
+      .where(and(eq(opportunity.id, opportunityId), eq(opportunity.distributorId, distributorId)))
+      .limit(1);
+    return rows[0] ?? null;
+  },
+
+  /** Opportunities for a company in scope (newest first), paginated + total. */
+  async listOpportunities(ctx: AuthContext, companyId: string, opts?: { limit?: number; offset?: number }) {
+    const target = await this.getCompanyInDistributor(ctx, companyId);
     if (!target) throw new NotFoundError("Company not found in scope");
     const db = getDb();
+    const limit = Math.min(Math.max(opts?.limit ?? 3, 1), 50);
+    const offset = Math.max(opts?.offset ?? 0, 0);
+    const [rows, [{ total }]] = await Promise.all([
+      db.select().from(opportunity).where(eq(opportunity.companyId, companyId)).orderBy(desc(opportunity.createdAt)).limit(limit).offset(offset),
+      db.select({ total: sql<number>`count(*)::int` }).from(opportunity).where(eq(opportunity.companyId, companyId)),
+    ]);
+    return { rows, total };
+  },
+
+  async addOpportunity(
+    ctx: AuthContext,
+    companyId: string,
+    fields: { name?: string; amount?: string | null; status?: "open" | "won" | "lost"; notes?: string },
+  ) {
+    const target = await this.getCompanyInDistributor(ctx, companyId);
+    if (!target) throw new NotFoundError("Company not found in scope");
+    const db = getDb();
+    const status = fields.status ?? "open";
     const [row] = await db
-      .update(company)
-      .set({ quoteCount: sql`${company.quoteCount} + 1`, updatedAt: new Date() })
+      .insert(opportunity)
+      .values({
+        distributorId: target.distributorId,
+        companyId,
+        ownerUserId: target.ownerUserId ?? ctx.userId,
+        name: fields.name?.trim() || null,
+        amount: cleanAmount(fields.amount),
+        status,
+        closeDate: status === "open" ? null : todayISO(),
+        notes: fields.notes?.trim() || null,
+        createdByUserId: ctx.userId,
+      })
+      .returning({ id: opportunity.id });
+    await this.recomputeCompanyLifecycle(companyId);
+    return { id: row.id };
+  },
+
+  async updateOpportunity(
+    ctx: AuthContext,
+    opportunityId: string,
+    fields: { name?: string; amount?: string | null; notes?: string },
+  ) {
+    const existing = await this.getOpportunityInScope(ctx, opportunityId);
+    if (!existing) throw new NotFoundError("Opportunity not found in scope");
+    const set: Partial<typeof opportunity.$inferInsert> = { updatedAt: new Date() };
+    if (fields.name !== undefined) set.name = fields.name.trim() || null;
+    if (fields.amount !== undefined) set.amount = cleanAmount(fields.amount);
+    if (fields.notes !== undefined) set.notes = fields.notes.trim() || null;
+    const db = getDb();
+    await db.update(opportunity).set(set).where(eq(opportunity.id, opportunityId));
+  },
+
+  /** Move an opportunity to open/won/lost; sets/clears closeDate, recomputes lifecycle. */
+  async setOpportunityStatus(ctx: AuthContext, opportunityId: string, status: "open" | "won" | "lost") {
+    const existing = await this.getOpportunityInScope(ctx, opportunityId);
+    if (!existing) throw new NotFoundError("Opportunity not found in scope");
+    const db = getDb();
+    await db
+      .update(opportunity)
+      .set({ status, closeDate: status === "open" ? null : todayISO(), updatedAt: new Date() })
+      .where(eq(opportunity.id, opportunityId));
+    await this.recomputeCompanyLifecycle(existing.companyId);
+  },
+
+  async removeOpportunity(ctx: AuthContext, opportunityId: string) {
+    const existing = await this.getOpportunityInScope(ctx, opportunityId);
+    if (!existing) throw new NotFoundError("Opportunity not found in scope");
+    const db = getDb();
+    await db.delete(opportunity).where(eq(opportunity.id, opportunityId));
+    await this.recomputeCompanyLifecycle(existing.companyId);
+  },
+
+  /**
+   * Derive a company's lifecycle from its opportunities. Any won → customer;
+   * else any open → opp (out of the Prospects queue); else (all closed, none won)
+   * → cold, re-entering the queue `prospectReentryDays` after the most recent
+   * close. Never downgrades an existing customer, and never touches suppression.
+   */
+  async recomputeCompanyLifecycle(companyId: string) {
+    const db = getDb();
+    const [co] = await db
+      .select({ distributorId: company.distributorId, lifecycleState: company.lifecycleState, touchIntervalDays: company.touchIntervalDays, settings: distributor.settings })
+      .from(company)
+      .innerJoin(distributor, eq(company.distributorId, distributor.id))
       .where(eq(company.id, companyId))
-      .returning({ quoteCount: company.quoteCount });
-    return row.quoteCount;
+      .limit(1);
+    if (!co) return;
+    const opps = await db.select({ status: opportunity.status, closeDate: opportunity.closeDate }).from(opportunity).where(eq(opportunity.companyId, companyId));
+
+    const patch: Partial<typeof company.$inferInsert> = { updatedAt: new Date() };
+    if (opps.some((o) => o.status === "won")) {
+      patch.lifecycleState = "customer";
+      patch.nextEligibleDate = null;
+      if (co.touchIntervalDays == null) { patch.touchIntervalDays = 90; patch.lastTouchDate = todayISO(); }
+    } else if (opps.some((o) => o.status === "open")) {
+      patch.lifecycleState = "opp";
+      patch.nextEligibleDate = null;
+    } else if (co.lifecycleState === "customer") {
+      // Already a customer by other means (import, prior won) — leave it be.
+      return;
+    } else {
+      // No open/won: all lost, or the last opp was deleted. Back to Prospects.
+      patch.lifecycleState = "cold";
+      const closes = opps.map((o) => o.closeDate).filter((d): d is string => !!d).sort();
+      if (closes.length > 0) {
+        const settings = mergeSettings(co.settings);
+        patch.nextEligibleDate = addDaysFromISO(closes[closes.length - 1], settings.opportunity.prospectReentryDays);
+        patch.queuedAt = new Date();
+      } else {
+        patch.nextEligibleDate = null;
+      }
+    }
+    await db.update(company).set(patch).where(eq(company.id, companyId));
   },
 
   /**
@@ -2119,7 +2251,7 @@ export const data = {
           ownerUserId: company.ownerUserId,
           lifecycleState: company.lifecycleState,
           hasDm: hasDecisionMakerSql,
-          quoteCount: company.quoteCount,
+          won: hasWonOpportunitySql,
         })
         .from(company)
         .where(eq(company.distributorId, distributorId)),
@@ -2165,7 +2297,7 @@ export const data = {
       const dm = ra.filter((a) => a.outcome === "decision_maker").length;
       const opp = mine.filter((c) => c.lifecycleState === "opp").length;
       const pdm = mine.filter((c) => c.hasDm).length;
-      const quoted = mine.filter((c) => (c.quoteCount ?? 0) > 0).length;
+      const won = mine.filter((c) => c.won).length;
       const target = r.dailyTarget ?? 0;
       const denom = target * workingDays;
       return {
@@ -2177,7 +2309,7 @@ export const data = {
         pdm,
         dm,
         opportunities: opp,
-        quoted,
+        won,
         attainment: denom ? Math.round((attempts / denom) * 100) : null,
         oppYield: dm ? Math.round((opp / dm) * 100) : null,
       };
@@ -2188,7 +2320,7 @@ export const data = {
       pdm: perRep.reduce((t, r) => t + r.pdm, 0),
       dm: perRep.reduce((t, r) => t + r.dm, 0),
       opportunities: perRep.reduce((t, r) => t + r.opportunities, 0),
-      quoted: perRep.reduce((t, r) => t + r.quoted, 0),
+      won: perRep.reduce((t, r) => t + r.won, 0),
     };
     const teamDenom = team.target * workingDays;
 

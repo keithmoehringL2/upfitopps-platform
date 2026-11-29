@@ -77,7 +77,6 @@ export async function logOutcome(
   const outcome = String(formData.get("outcome") ?? "");
   const note = String(formData.get("note") ?? "");
   const notInterested = formData.get("notInterested") === "1";
-  const opportunity = formData.get("opportunity") === "1";
   const removeRaw = String(formData.get("remove") ?? "");
   const remove =
     removeRaw === "remove" || removeRaw === "dnc" ? removeRaw : null;
@@ -96,7 +95,6 @@ export async function logOutcome(
       note,
       notInterested,
       followUpDays,
-      opportunity,
       remove,
     });
   } catch {
@@ -109,7 +107,6 @@ export async function logOutcome(
   let toast = "Outcome logged.";
   if (remove === "dnc") toast = "Marked do-not-contact.";
   else if (remove === "remove") toast = "Removed from outreach.";
-  else if (opportunity) toast = "Marked as an opportunity.";
   else if (result.wrongNumber) toast = "Flagged — L2 Digital will review the number.";
   else if (result.parked && result.parkedUntil)
     toast = `Parked until ${fmtDate(result.parkedUntil)} — back in Prospects then.`;
@@ -244,16 +241,74 @@ export async function addContactToNewCompanyAction(
   }
 }
 
-export async function recordQuoteAction(companyId: string): Promise<RepResult & { count?: number }> {
+// ───────────────────────── Opportunities ─────────────────────────────────
+
+export type OpportunityFields = { name?: string; amount?: string | null; status?: "open" | "won" | "lost"; notes?: string };
+
+export async function addOpportunityAction(companyId: string, fields: OpportunityFields): Promise<RepResult & { id?: string }> {
   const ctx = await getAuthContext();
   if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
   try {
-    const count = await data.recordQuote(ctx, companyId);
+    const { id } = await data.addOpportunity(ctx, companyId, fields);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath("/rep");
     revalidatePath("/manager");
-    return { ok: true, count };
+    return { ok: true, id };
   } catch {
-    return { error: "Could not record the quote." };
+    return { error: "Could not add the opportunity." };
+  }
+}
+
+export async function updateOpportunityAction(opportunityId: string, companyId: string, fields: OpportunityFields): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  try {
+    await data.updateOpportunity(ctx, opportunityId, fields);
+    revalidatePath(`/rep/company/${companyId}`);
+    return { ok: true };
+  } catch {
+    return { error: "Could not save the opportunity." };
+  }
+}
+
+export async function setOpportunityStatusAction(opportunityId: string, companyId: string, status: "open" | "won" | "lost"): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  try {
+    await data.setOpportunityStatus(ctx, opportunityId, status);
+    revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath("/rep");
+    revalidatePath("/manager");
+    return { ok: true };
+  } catch {
+    return { error: "Could not update the opportunity." };
+  }
+}
+
+export async function removeOpportunityAction(opportunityId: string, companyId: string): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  try {
+    await data.removeOpportunity(ctx, opportunityId);
+    revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath("/rep");
+    revalidatePath("/manager");
+    return { ok: true };
+  } catch {
+    return { error: "Could not remove the opportunity." };
+  }
+}
+
+export type OpportunityRow = Awaited<ReturnType<typeof data.listOpportunities>>["rows"][number];
+
+export async function listOpportunitiesPageAction(companyId: string, offset: number): Promise<{ ok: true; rows: OpportunityRow[]; total: number } | { ok: false; error: string }> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { ok: false, error: "You are not signed in as a rep." };
+  try {
+    const { rows, total } = await data.listOpportunities(ctx, companyId, { limit: 10, offset });
+    return { ok: true, rows, total };
+  } catch {
+    return { ok: false, error: "Could not load opportunities." };
   }
 }
 

@@ -34,6 +34,9 @@ export interface ManagerSettings {
   // logged without a rep-set follow-up date is parked for parkDays before it
   // re-enters the Prospects queue. A rep-set follow-up date overrides parking.
   parking: { attemptsBeforeParking: number; parkDays: number };
+  // Days after the most recent closed opportunity (none won) before the company
+  // re-enters the Prospects queue.
+  opportunity: { prospectReentryDays: number };
   customer: { snoozeDays: number; remindersInDailyEmail: boolean };
   repEmail: { send: boolean; days: string[]; time: string; starterLength: number };
   summary: {
@@ -50,6 +53,7 @@ export function defaultSettings(): ManagerSettings {
   return {
     cadence: { no_answer: 3, voicemail: 5, gatekeeper: 7, decision_maker: 14, not_interested: 60, wrong_number: null },
     parking: { attemptsBeforeParking: 4, parkDays: 90 },
+    opportunity: { prospectReentryDays: 30 },
     customer: { snoozeDays: 7, remindersInDailyEmail: true },
     repEmail: { send: true, days: ["Mon", "Tue", "Wed", "Thu", "Fri"], time: "7:00 AM", starterLength: 5 },
     summary: { frequency: "weekly", day: "Monday", time: "7:00 AM", recipients: [], compareTrend: true },
@@ -69,6 +73,7 @@ export function mergeSettings(raw: unknown): ManagerSettings {
   const s = (raw ?? {}) as Record<string, unknown>;
   const cad = (s.cadence ?? {}) as Record<string, unknown>;
   const pk = (s.parking ?? {}) as Record<string, unknown>;
+  const opp = (s.opportunity ?? {}) as Record<string, unknown>;
   const cust = (s.customer ?? {}) as Record<string, unknown>;
   const re = (s.repEmail ?? {}) as Record<string, unknown>;
   const sum = (s.summary ?? {}) as Record<string, unknown>;
@@ -93,6 +98,9 @@ export function mergeSettings(raw: unknown): ManagerSettings {
     parking: {
       attemptsBeforeParking: posInt(pk.attemptsBeforeParking, d.parking.attemptsBeforeParking),
       parkDays: posInt(pk.parkDays, d.parking.parkDays),
+    },
+    opportunity: {
+      prospectReentryDays: posInt(opp.prospectReentryDays, d.opportunity.prospectReentryDays),
     },
     customer: {
       snoozeDays: posInt(cust.snoozeDays, d.customer.snoozeDays),

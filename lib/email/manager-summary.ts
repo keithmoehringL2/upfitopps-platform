@@ -27,7 +27,7 @@ export interface ManagerSummaryRep {
   pct: string;
   dm: number;
   opp: number;
-  quoted: number;
+  won: number;
 }
 
 export interface ManagerSummaryData {
@@ -73,7 +73,7 @@ export function renderManagerSummary(d: ManagerSummaryData): string {
   const repRows = d.reps
     .map(
       (r) =>
-        `<tr>${td(esc(r.name))}${td(String(r.attempts), true)}${td(r.pct, true, true)}${td(String(r.dm), true)}${td(String(r.opp), true)}${td(String(r.quoted), true)}</tr>`,
+        `<tr>${td(esc(r.name))}${td(String(r.attempts), true)}${td(r.pct, true, true)}${td(String(r.dm), true)}${td(String(r.opp), true)}${td(String(r.won), true)}</tr>`,
     )
     .join("");
 
@@ -104,7 +104,7 @@ export function renderManagerSummary(d: ManagerSummaryData): string {
         <tr><td style="padding:24px 32px 0;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
             <tr>
-              ${th("Rep")}${th("Attempts", true)}${th("Of target", true)}${th("DM conv.", true)}${th("Opps", true)}${th("Quoted", true)}
+              ${th("Rep")}${th("Attempts", true)}${th("Of target", true)}${th("DM conv.", true)}${th("Opps", true)}${th("Won", true)}
             </tr>
             ${repRows || `<tr><td colspan="6" style="padding:12px 10px;font-size:14px;color:${MUTED};">No active reps.</td></tr>`}
           </table>

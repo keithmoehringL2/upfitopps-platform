@@ -363,6 +363,43 @@ export const contact = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Opportunities — sales opportunities at a company. A child record of
+// `company` (companyId NOT NULL — no orphans; many per company, one company
+// each). Deliberately simple: three statuses, no stages. An open opportunity
+// drives the company out of the Prospects queue; a won one makes it a customer.
+// `amount` is internal and MUST NEVER be exposed in the manufacturer aggregate
+// read model.
+// ---------------------------------------------------------------------------
+export const opportunityStatusEnum = pgEnum("opportunity_status", ["open", "won", "lost"]);
+
+export const opportunity = pgTable(
+  "opportunity",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    distributorId: uuid("distributor_id")
+      .notNull()
+      .references(() => distributor.id),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => company.id),
+    ownerUserId: uuid("owner_user_id").references(() => user.id),
+    name: text("name"),
+    amount: numeric("amount", { precision: 14, scale: 2 }),
+    status: opportunityStatusEnum("status").notNull().default("open"),
+    // Set when status moves to won/lost; cleared if reopened to open.
+    closeDate: date("close_date"),
+    notes: text("notes"),
+    createdByUserId: uuid("created_by_user_id").references(() => user.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("opportunity_company_idx").on(t.companyId),
+    index("opportunity_distributor_status_idx").on(t.distributorId, t.status),
+  ],
+);
+
+// ---------------------------------------------------------------------------
 // Program ↔ distributor assignment (manufacturer scoping)
 // ---------------------------------------------------------------------------
 export const programDistributor = pgTable(

@@ -1,14 +1,20 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   addContactAction,
   updateContactAction,
   removeContactAction,
   setContactDecisionMakerAction,
-  recordQuoteAction,
+  addOpportunityAction,
+  updateOpportunityAction,
+  setOpportunityStatusAction,
+  removeOpportunityAction,
+  listOpportunitiesPageAction,
   type ContactFields,
+  type OpportunityFields,
+  type OpportunityRow,
 } from "@/lib/rep/actions";
 import { showToast } from "@/lib/rep/toast";
 
@@ -204,44 +210,226 @@ function ContactForm({
   );
 }
 
-export function QuoteSection({ companyId, count }: { companyId: string; count: number }) {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const [note, setNote] = useState("");
-  function record() {
-    start(async () => {
-      const res = await recordQuoteAction(companyId);
-      if (res.error) setNote(res.error);
-      else {
-        setNote("");
-        showToast("Quote recorded.");
-        router.refresh();
-      }
-    });
-  }
+const fmtAmount = (a: string | null) => (a && Number.isFinite(Number(a)) ? `$${Number(a).toLocaleString(undefined, { maximumFractionDigits: 0 })}` : null);
+const fmtDay = (d: string | Date | null) => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null);
+const STATUS_TAG: Record<string, { label: string; cls: string }> = {
+  open: { label: "Open", cls: "tag-accent" },
+  won: { label: "Won", cls: "tag-accent" },
+  lost: { label: "Lost", cls: "tag-accent-2" },
+};
+const blankOpp: OpportunityFields = { name: "", amount: "", status: "open", notes: "" };
+
+export function OpportunitiesSection({ companyId, opportunities, total }: { companyId: string; opportunities: OpportunityRow[]; total: number }) {
+  const [adding, setAdding] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <h3 style={H3}>
-        <i className="ph-duotone ph-flag-banner" style={{ fontSize: 26 }} />
-        <span>Opportunity</span>
-      </h3>
-      <div style={{ display: "flex", alignItems: "center", gap: 14, minHeight: 56 }}>
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 2 }}>
-          <span style={{ fontSize: 16, fontWeight: 600 }}>Quote sent</span>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <h3 style={H3}>
+          <i className="ph-duotone ph-flag-banner" style={{ fontSize: 26 }} />
+          <span>Opportunities</span>
+        </h3>
+        {!adding && (
+          <button type="button" onClick={() => setAdding(true)} className="btn btn-secondary" style={{ minHeight: 40 }}>
+            <i className="ph-duotone ph-plus" /><span>Add opportunity</span>
+          </button>
+        )}
+      </div>
+
+      {total === 0 && !adding && (
+        <p style={{ fontSize: 13, color: "var(--neutral-700)", margin: 0 }}>No opportunities yet. Add one when there&rsquo;s a live deal — it moves this company out of the Prospects queue.</p>
+      )}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {opportunities.map((o) => <OpportunityCard key={o.id} companyId={companyId} opp={o} />)}
+      </div>
+
+      {total > opportunities.length && (
+        <button type="button" onClick={() => setExpanded(true)} className="btn btn-ghost" style={{ alignSelf: "flex-start", paddingLeft: 0, minHeight: 40 }}>
+          <i className="ph-duotone ph-arrows-out" /><span>View all {total} opportunities</span>
+        </button>
+      )}
+
+      {adding && (
+        <div style={{ padding: 14, border: "1px solid var(--divider)", borderRadius: "var(--radius-lg)" }}>
+          <OpportunityForm
+            initial={blankOpp}
+            withStatus
+            submitLabel="Add opportunity"
+            successMsg="Opportunity added."
+            onDone={() => setAdding(false)}
+            onCancel={() => setAdding(false)}
+            run={(f) => addOpportunityAction(companyId, f)}
+          />
+        </div>
+      )}
+
+      {expanded && <OpportunitiesOverlay companyId={companyId} total={total} onClose={() => setExpanded(false)} />}
+    </section>
+  );
+}
+
+function OpportunityCard({ companyId, opp }: { companyId: string; opp: OpportunityRow }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [editing, setEditing] = useState(false);
+  const tag = STATUS_TAG[opp.status] ?? STATUS_TAG.open;
+  const amount = fmtAmount(opp.amount);
+
+  function setStatus(status: "open" | "won" | "lost") {
+    start(async () => {
+      const res = await setOpportunityStatusAction(opp.id, companyId, status);
+      if (res.error) showToast(res.error);
+      else { showToast(status === "won" ? "Marked Won." : status === "lost" ? "Marked Lost." : "Reopened."); router.refresh(); }
+    });
+  }
+  function remove() {
+    start(async () => {
+      const res = await removeOpportunityAction(opp.id, companyId);
+      if (res.error) showToast(res.error);
+      else { showToast("Opportunity removed."); router.refresh(); }
+    });
+  }
+
+  if (editing) {
+    return (
+      <div style={{ padding: 14, border: "1px solid var(--accent-500)", borderRadius: "var(--radius-lg)" }}>
+        <OpportunityForm
+          initial={{ name: opp.name ?? "", amount: opp.amount ?? "", notes: opp.notes ?? "" }}
+          submitLabel="Save"
+          successMsg="Opportunity saved."
+          onDone={() => setEditing(false)}
+          onCancel={() => setEditing(false)}
+          run={(f) => updateOpportunityAction(opp.id, companyId, f)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: "var(--radius-lg)", display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+          <span style={{ fontSize: 16, fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {opp.name || "Opportunity"}
+            <span className={`tag ${tag.cls}`} style={{ fontSize: 11 }}>{tag.label}</span>
+          </span>
           <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>
-            {count === 0 ? "No quotes recorded yet. No dollar amounts." : `${count} recorded.`}
+            {amount ? `${amount} · ` : ""}Created {fmtDay(opp.createdAt)}{opp.closeDate ? ` · Closed ${fmtDay(opp.closeDate)}` : ""}
           </span>
         </div>
-        <button type="button" disabled={pending} onClick={record} className="btn btn-secondary" style={{ minHeight: 44 }}>
-          <i className="ph-duotone ph-receipt" />
-          <span>Record quote</span>
+        {amount && <span style={{ fontSize: 18, fontWeight: 700, flex: "none" }}>{amount}</span>}
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        {(["open", "won", "lost"] as const).map((s) => (
+          <button key={s} type="button" disabled={pending || opp.status === s} onClick={() => setStatus(s)}
+            className={`btn ${opp.status === s ? "btn-primary" : "btn-ghost"}`} style={{ minHeight: 36, fontSize: 13 }}>
+            {STATUS_TAG[s].label}
+          </button>
+        ))}
+        <span style={{ flex: 1 }} />
+        <button type="button" disabled={pending} onClick={() => setEditing(true)} className="btn btn-ghost" style={{ minHeight: 36 }}>
+          <i className="ph-duotone ph-pencil-simple" /><span>Edit</span>
+        </button>
+        <button type="button" disabled={pending} onClick={remove} className="btn btn-ghost" style={{ minHeight: 36, color: "var(--color-accent-2-700)" }}>
+          <i className="ph-duotone ph-trash" />
         </button>
       </div>
-      <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>
-        Flag an opportunity from the outcome panel above — it leaves the Prospects queue on save.
-      </span>
+    </div>
+  );
+}
+
+function OpportunityForm({
+  initial, withStatus, submitLabel, successMsg, run, onDone, onCancel,
+}: {
+  initial: OpportunityFields;
+  withStatus?: boolean;
+  submitLabel: string;
+  successMsg: string;
+  run: (f: OpportunityFields) => Promise<{ ok?: true; error?: string }>;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [f, setF] = useState<OpportunityFields>(initial);
+  const [note, setNote] = useState("");
+
+  function submit() {
+    start(async () => {
+      const res = await run(f);
+      if (res.error) setNote(res.error);
+      else { setNote(""); showToast(successMsg); onDone(); router.refresh(); }
+    });
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <Field label="Name"><input className="input" value={f.name ?? ""} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. 10-van shelving upfit" style={{ minHeight: 44, fontSize: 15 }} /></Field>
+      <Field label="Amount"><input className="input" value={f.amount ?? ""} onChange={(e) => setF({ ...f, amount: e.target.value })} inputMode="decimal" placeholder="$ amount (optional)" style={{ minHeight: 44, fontSize: 15 }} /></Field>
+      {withStatus && (
+        <Field label="Status">
+          <div style={{ display: "flex", gap: 6 }}>
+            {(["open", "won", "lost"] as const).map((s) => (
+              <button key={s} type="button" onClick={() => setF({ ...f, status: s })}
+                className={`btn ${(f.status ?? "open") === s ? "btn-primary" : "btn-secondary"}`} style={{ minHeight: 40, flex: 1 }}>
+                {STATUS_TAG[s].label}
+              </button>
+            ))}
+          </div>
+        </Field>
+      )}
+      <Field label="Notes"><input className="input" value={f.notes ?? ""} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Optional" style={{ minHeight: 44, fontSize: 15 }} /></Field>
+      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        <button type="button" disabled={pending} onClick={submit} className="btn btn-primary" style={{ minHeight: 44 }}>{submitLabel}</button>
+        <button type="button" disabled={pending} onClick={onCancel} className="btn btn-ghost">Cancel</button>
+      </div>
       {note && <span style={{ fontSize: 13, color: "var(--accent-700)" }}>{note}</span>}
-    </section>
+    </div>
+  );
+}
+
+function OpportunitiesOverlay({ companyId, total, onClose }: { companyId: string; total: number; onClose: () => void }) {
+  const [offset, setOffset] = useState(0);
+  const [rows, setRows] = useState<OpportunityRow[]>([]);
+  const [count, setCount] = useState(total);
+  const [pending, start] = useTransition();
+  const PAGE = 10;
+
+  useEffect(() => {
+    start(async () => {
+      const res = await listOpportunitiesPageAction(companyId, offset);
+      if (res.ok) { setRows(res.rows); setCount(res.total); }
+    });
+  }, [companyId, offset]);
+
+  const from = count === 0 ? 0 : offset + 1;
+  const to = Math.min(offset + PAGE, count);
+
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "color-mix(in srgb, #000 45%, transparent)", display: "grid", placeItems: "center", padding: 16, zIndex: 50 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 460, maxHeight: "85dvh", background: "var(--bg)", borderRadius: "var(--radius-lg)", boxShadow: "var(--shadow-lg, 0 20px 50px rgba(0,0,0,0.3))", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 16px", borderBottom: "1px solid var(--divider)" }}>
+          <span style={{ fontSize: 17, fontWeight: 600 }}>All opportunities</span>
+          <button type="button" onClick={onClose} className="btn btn-ghost" style={{ minHeight: 40 }}><i className="ph-duotone ph-x" /></button>
+        </div>
+        <div style={{ padding: 16, overflowY: "auto", display: "flex", flexDirection: "column", gap: 10 }}>
+          {pending && rows.length === 0 ? (
+            <p style={{ fontSize: 14, color: "var(--neutral-700)" }}>Loading…</p>
+          ) : (
+            rows.map((o) => <OpportunityCard key={o.id} companyId={companyId} opp={o} />)
+          )}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", borderTop: "1px solid var(--divider)" }}>
+          <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>{from}–{to} of {count}</span>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="button" disabled={pending || offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))} className="btn btn-secondary" style={{ minHeight: 40 }}>Prev</button>
+            <button type="button" disabled={pending || to >= count} onClick={() => setOffset(offset + PAGE)} className="btn btn-secondary" style={{ minHeight: 40 }}>Next</button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 

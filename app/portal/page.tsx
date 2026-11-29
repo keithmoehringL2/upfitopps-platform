@@ -57,7 +57,7 @@ export default async function PortalOverviewPage({
           </h3>
           <div style={{ overflowX: "auto" }}>
             <table className="table" style={{ minWidth: 760 }}>
-              <thead><tr><th>Regional rep</th><th style={{ textAlign: "right" }}>Distributors</th><th style={{ textAlign: "right" }}>VIO companies</th><th style={{ textAlign: "right" }}>Market outreach</th><th style={{ textAlign: "right" }}>DMs reached</th><th style={{ textAlign: "right" }}>Opportunities</th><th style={{ textAlign: "right" }}>Companies quoted</th></tr></thead>
+              <thead><tr><th>Regional rep</th><th style={{ textAlign: "right" }}>Distributors</th><th style={{ textAlign: "right" }}>VIO companies</th><th style={{ textAlign: "right" }}>Market outreach</th><th style={{ textAlign: "right" }}>DMs reached</th><th style={{ textAlign: "right" }}>Opportunities</th><th style={{ textAlign: "right" }}>Companies won</th></tr></thead>
               <tbody>
                 {ov.byRep.map((r, i) => (
                   <tr key={i}>
@@ -67,7 +67,7 @@ export default async function PortalOverviewPage({
                     <td style={{ textAlign: "right" }}>{pctStr(r.mor)}</td>
                     <td style={{ textAlign: "right" }}>{r.dmr}</td>
                     <td style={{ textAlign: "right" }}>{r.opp}</td>
-                    <td style={{ textAlign: "right" }}>{r.q}</td>
+                    <td style={{ textAlign: "right" }}>{r.w}</td>
                   </tr>
                 ))}
               </tbody>
@@ -101,7 +101,7 @@ export default async function PortalOverviewPage({
                   <td style={{ textAlign: "right" }}>{d.pdm}</td>
                   <td style={{ textAlign: "right" }}>{d.dmr}</td>
                   <td style={{ textAlign: "right" }}>{d.opp}</td>
-                  <td style={{ textAlign: "right" }}>{d.q}</td>
+                  <td style={{ textAlign: "right" }}>{d.w}</td>
                   <td><Link href={`/distributor/${d.id}`} aria-label={`Open ${d.name}`} style={{ color: "var(--neutral-600)" }}><i className="ph-duotone ph-caret-right" /></Link></td>
                 </tr>
               ))}

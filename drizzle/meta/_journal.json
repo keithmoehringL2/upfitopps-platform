@@ -99,6 +99,13 @@
       "when": 1795957249020,
       "tag": "0013_add_contact_table",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795959704332,
+      "tag": "0014_add_opportunity_table",
+      "breakpoints": true
     }
   ]
 }

@@ -27,7 +27,6 @@ export function LogOutcomeForm({ companyId }: { companyId: string }) {
   const [note, setNote] = useState("");
   const [followUpDays, setFollowUpDays] = useState<number | null>(null);
   const [fuDate, setFuDate] = useState("");
-  const [opportunity, setOpportunity] = useState(false);
   const [removeOn, setRemoveOn] = useState(false);
   const [removeKind, setRemoveKind] = useState<"remove" | "dnc">("remove");
 
@@ -53,7 +52,6 @@ export function LogOutcomeForm({ companyId }: { companyId: string }) {
         note: composedNote,
         notInterested: isDm && notInterested ? "1" : "",
         followUpDays: followUpDays != null ? String(followUpDays) : "",
-        opportunity: opportunity ? "1" : "",
         remove: removeOn ? removeKind : "",
       };
       void enqueueOutcome(companyId, payload).then(() => {
@@ -79,7 +77,6 @@ export function LogOutcomeForm({ companyId }: { companyId: string }) {
       <input type="hidden" name="note" value={composedNote} />
       <input type="hidden" name="notInterested" value={isDm && notInterested ? "1" : ""} />
       <input type="hidden" name="followUpDays" value={followUpDays ?? ""} />
-      <input type="hidden" name="opportunity" value={opportunity ? "1" : ""} />
       <input type="hidden" name="remove" value={removeOn ? removeKind : ""} />
 
       {/* Outcome tiles */}
@@ -190,14 +187,6 @@ export function LogOutcomeForm({ companyId }: { companyId: string }) {
               style={{ minHeight: 44, fontSize: 15 }}
             />
           </div>
-
-          {/* Opportunity toggle */}
-          <Toggle
-            label="Opportunity identified"
-            sub="Interest and initial fact-finding done. Leaves the Prospects queue."
-            on={opportunity}
-            onToggle={() => setOpportunity((v) => !v)}
-          />
 
           {/* Remove toggle */}
           <Toggle

@@ -336,6 +336,8 @@ function OutreachSection({ cfg, setCfg }: { cfg: ManagerSettings; setCfg: React.
     setCfg((c) => ({ ...c, cadence: { ...c.cadence, [key]: v } }));
   const setParking = (patch: Partial<ManagerSettings["parking"]>) =>
     setCfg((c) => ({ ...c, parking: { ...c.parking, ...patch } }));
+  const setOpportunity = (patch: Partial<ManagerSettings["opportunity"]>) =>
+    setCfg((c) => ({ ...c, opportunity: { ...c.opportunity, ...patch } }));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 28, maxWidth: 620 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -355,6 +357,18 @@ function OutreachSection({ cfg, setCfg }: { cfg: ManagerSettings; setCfg: React.
           <span style={{ fontSize: 16 }}>Park duration</span>
           <input className="input" type="number" min={1} value={cfg.parking.parkDays}
             onChange={(e) => setParking({ parkDays: parseInt(e.target.value) || 1 })}
+            style={{ minHeight: 40, textAlign: "right" }} />
+          <span style={{ fontSize: 14, color: "var(--neutral-700)" }}>days</span>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <h4 style={H4}>Opportunities</h4>
+        <span style={SUB}>When a company&rsquo;s opportunities all close with none won, it returns to the Prospects queue after this many days, measured from the most recent close. A won opportunity makes the company a customer instead.</span>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 90px 60px", gap: 12, alignItems: "center", maxWidth: 440 }}>
+          <span style={{ fontSize: 16 }}>Prospect re-entry delay</span>
+          <input className="input" type="number" min={1} value={cfg.opportunity.prospectReentryDays}
+            onChange={(e) => setOpportunity({ prospectReentryDays: parseInt(e.target.value) || 1 })}
             style={{ minHeight: 40, textAlign: "right" }} />
           <span style={{ fontSize: 14, color: "var(--neutral-700)" }}>days</span>
         </div>

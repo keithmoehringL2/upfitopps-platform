@@ -11,7 +11,7 @@ export interface RepStat {
   pdm: number;
   dm: number;
   opportunities: number;
-  quoted: number;
+  won: number;
 }
 
 const METRICS = [
@@ -19,7 +19,7 @@ const METRICS = [
   { key: "pdm", label: "DMs identified" },
   { key: "dm", label: "DM conversations" },
   { key: "opportunities", label: "Opportunities" },
-  { key: "quoted", label: "Quoted" },
+  { key: "won", label: "Won" },
 ] as const;
 type MetricKey = (typeof METRICS)[number]["key"];
 

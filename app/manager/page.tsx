@@ -42,7 +42,7 @@ export default async function ManagerOverviewPage({
     { label: "Decision-makers identified", value: ov.team.pdm, sub: "Confirmed by a rep" },
     { label: "DM conversations", value: ov.team.dm, sub: "Spoke to Decision-Maker" },
     { label: "Opportunities", value: ov.team.opportunities, sub: ov.team.oppYield != null ? `Yield ${ov.team.oppYield}%` : "—" },
-    { label: "Companies quoted", value: ov.team.quoted, sub: "At least one quote recorded" },
+    { label: "Companies won", value: ov.team.won, sub: "At least one won opportunity" },
   ];
 
   const H3: React.CSSProperties = { margin: 0, color: "var(--accent-700)", display: "flex", alignItems: "center", gap: 8, fontSize: 25, fontWeight: 600 };
@@ -127,7 +127,7 @@ export default async function ManagerOverviewPage({
                 <th style={{ textAlign: "right" }}>DMs identified</th>
                 <th style={{ textAlign: "right" }}>DM conversations</th>
                 <th style={{ textAlign: "right" }}>Opportunities</th>
-                <th style={{ textAlign: "right" }}>Companies quoted</th>
+                <th style={{ textAlign: "right" }}>Companies won</th>
                 <th style={{ textAlign: "right" }}>Opp yield</th>
               </tr>
             </thead>
@@ -143,7 +143,7 @@ export default async function ManagerOverviewPage({
                   <td style={{ textAlign: "right" }}>{r.pdm}</td>
                   <td style={{ textAlign: "right" }}>{r.dm}</td>
                   <td style={{ textAlign: "right" }}>{r.opportunities}</td>
-                  <td style={{ textAlign: "right" }}>{r.quoted}</td>
+                  <td style={{ textAlign: "right" }}>{r.won}</td>
                   <td style={{ textAlign: "right" }}>{r.oppYield != null ? `${r.oppYield}%` : "—"}</td>
                 </tr>
               ))}
@@ -155,7 +155,7 @@ export default async function ManagerOverviewPage({
                 <td style={{ textAlign: "right" }}>{ov.team.pdm}</td>
                 <td style={{ textAlign: "right" }}>{ov.team.dm}</td>
                 <td style={{ textAlign: "right" }}>{ov.team.opportunities}</td>
-                <td style={{ textAlign: "right" }}>{ov.team.quoted}</td>
+                <td style={{ textAlign: "right" }}>{ov.team.won}</td>
                 <td style={{ textAlign: "right" }}>{ov.team.oppYield != null ? `${ov.team.oppYield}%` : "—"}</td>
               </tr>
             </tbody>

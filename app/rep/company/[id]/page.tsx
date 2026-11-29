@@ -5,7 +5,7 @@ import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { LogOutcomeForm } from "./log-form";
-import { ContactsSection, QuoteSection } from "./detail-extras";
+import { ContactsSection, OpportunitiesSection } from "./detail-extras";
 
 export default async function RepCompanyPage({
   params,
@@ -18,11 +18,12 @@ export default async function RepCompanyPage({
   const company = await data.getCompanyInScope(ctx, id);
   if (!company) notFound();
 
-  const [interactions, queue, distributor, contacts] = await Promise.all([
+  const [interactions, queue, distributor, contacts, opps] = await Promise.all([
     data.listInteractions(ctx, id),
     data.listRepQueue(ctx),
     data.getDistributorById(ctx.distributorId!),
     data.listContacts(ctx, id),
+    data.listOpportunities(ctx, id, { limit: 3, offset: 0 }),
   ]);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -186,7 +187,7 @@ export default async function RepCompanyPage({
 
         <ContactsSection companyId={company.id} contacts={contacts} />
 
-        <QuoteSection companyId={company.id} count={company.quoteCount ?? 0} />
+        <OpportunitiesSection companyId={company.id} opportunities={opps.rows} total={opps.total} />
       </div>
     </div>
   );

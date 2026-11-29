@@ -99,7 +99,7 @@ export async function buildManagerSummaries(opts?: { force?: boolean; now?: Date
       { label: "DMs identified", value: String(t.pdm), trend: "", positive: true },
       { label: "DM conversations", value: String(t.dm), trend: o.trend ? trendText(dmDelta) : "", positive: dmDelta >= 0 },
       { label: "Opportunities", value: String(t.opportunities), trend: "", positive: true },
-      { label: "Companies quoted", value: String(t.quoted), trend: "", positive: true },
+      { label: "Companies won", value: String(t.won), trend: "", positive: true },
     ];
 
     const reps: ManagerSummaryRep[] = o.perRep.map((r) => ({
@@ -108,7 +108,7 @@ export async function buildManagerSummaries(opts?: { force?: boolean; now?: Date
       pct: r.attainment != null ? `${r.attainment}%` : "—",
       dm: r.dm,
       opp: r.opportunities,
-      quoted: r.quoted,
+      won: r.won,
     }));
 
     const conv = `Opportunity yield: ${t.oppYield ?? 0}% (${t.opportunities} opportunit${t.opportunities === 1 ? "y" : "ies"} from ${t.dm} decision-maker conversation${t.dm === 1 ? "" : "s"}). Counts reflect activity reps recorded in UpfitOutreach.`;

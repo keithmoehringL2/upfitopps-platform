@@ -1,7 +1,7 @@
 // Shared, aggregate-only presentational pieces for the manufacturer portal.
 
 export interface Totals {
-  N: number; A: number; E: number; pdm: number; dmr: number; opp: number; q: number; mor: number;
+  N: number; A: number; E: number; pdm: number; dmr: number; opp: number; w: number; mor: number;
 }
 
 const pct = (num: number, den: number) => (den ? `${Math.round((num / den) * 100)}%` : "—");
@@ -15,7 +15,7 @@ export function Kpis({ totals }: { totals: Totals }) {
     { label: "DMs identified", value: String(t.pdm), accent: pct(t.pdm, t.N), sub: "Primary confirmed by a rep" },
     { label: "DMs reached", value: String(t.dmr), accent: pct(t.dmr, t.N), sub: "Spoke to the decision-maker" },
     { label: "Opportunities", value: String(t.opp), accent: pct(t.opp, t.N), sub: `${pct(t.opp, t.dmr)} of DMs reached` },
-    { label: "Companies quoted", value: String(t.q), accent: pct(t.q, t.N), sub: "Quote conversion of the cohort" },
+    { label: "Companies won", value: String(t.w), accent: pct(t.w, t.N), sub: "Won conversion of the cohort" },
   ];
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 20 }}>
