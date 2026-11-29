@@ -3,6 +3,7 @@ import { getDb } from "./client";
 import {
   auditLog,
   company,
+  contact,
   distributor,
   emailVerificationToken,
   importBatch,
@@ -104,6 +105,11 @@ async function writeAudit(
   });
 }
 
+// A company "has a decision-maker" when it has at least one contact flagged as
+// one — replaces the old `company.decision_maker is not null` check. Correlates
+// to the outer `company` row, so use it inside a select/where over `company`.
+const hasDecisionMakerSql = sql<boolean>`exists (select 1 from ${contact} where ${contact.companyId} = ${company.id} and ${contact.isDecisionMaker})`;
+
 /** Fetch the distributor's current data the import dry-run validates against. */
 async function buildImportContext(distributorId: string): Promise<DryRunContext> {
   const db = getDb();
@@ -111,7 +117,7 @@ async function buildImportContext(distributorId: string): Promise<DryRunContext>
     // All companies — the domain map keys the exact-dedupe; every row (domain or
     // not) is also a candidate for fuzzy look-alike matching on websiteless rows.
     db
-      .select({ id: company.id, domain: company.rootDomain, name: company.name, address: company.address, phone: company.phone, zip: company.zip, ownerUserId: company.ownerUserId, decisionMaker: company.decisionMaker, followUpDate: company.followUpDate })
+      .select({ id: company.id, domain: company.rootDomain, name: company.name, address: company.address, phone: company.phone, zip: company.zip, ownerUserId: company.ownerUserId, hasDm: hasDecisionMakerSql, followUpDate: company.followUpDate })
       .from(company)
       .where(eq(company.distributorId, distributorId)),
     db
@@ -134,7 +140,7 @@ async function buildImportContext(distributorId: string): Promise<DryRunContext>
       // index is non-unique for now), keep the first — the commit still updates a
       // single company id.
       if (!existingByDomain.has(c.domain)) {
-        existingByDomain.set(c.domain, { id: c.id, name: c.name, address: c.address, ownerUserId: c.ownerUserId, hasDm: c.decisionMaker != null, hasFollowUp: c.followUpDate != null });
+        existingByDomain.set(c.domain, { id: c.id, name: c.name, address: c.address, ownerUserId: c.ownerUserId, hasDm: c.hasDm, hasFollowUp: c.followUpDate != null });
       }
     }
   }
@@ -272,7 +278,7 @@ async function fetchCohort(scoped: Awaited<ReturnType<typeof fetchMfrScope>>["sc
       sourceProgramId: company.sourceProgramId,
       industryPrimary: company.industryPrimary,
       lifecycleState: company.lifecycleState,
-      hasDm: sql<boolean>`${company.decisionMaker} is not null`,
+      hasDm: hasDecisionMakerSql,
       quoted: sql<boolean>`${company.quoteCount} > 0`,
       totalVehicles: company.totalVehicles,
     })
@@ -965,6 +971,8 @@ export const data = {
       await tx.delete(importBatch).where(eq(importBatch.distributorId, id));
       // 3. interaction → references company + distributor + user
       await tx.delete(interaction).where(eq(interaction.distributorId, id));
+      // 3b. contact → references company + distributor + user
+      await tx.delete(contact).where(eq(contact.distributorId, id));
       // 4. company → references distributor + user + program
       await tx.delete(company).where(eq(company.distributorId, id));
       // 5. program_distributor → the distributor's program participation
@@ -1753,40 +1761,107 @@ export const data = {
       .filter((ds) => ds.reps.length > 0);
   },
 
-  /** Confirm/update the primary decision-maker for a company the rep owns. */
-  async saveDecisionMaker(
-    ctx: AuthContext,
-    companyId: string,
-    dm: { name: string; title?: string; phone?: string; email?: string; notes?: string },
-  ) {
-    const target = await this.getCompanyInScope(ctx, companyId);
-    if (!target) throw new NotFoundError("Company not found in scope");
-    if (!dm.name.trim()) throw new ForbiddenError("A name is required");
+  // ── Contacts (people at a company) ──────────────────────────────────────
+  // Contacts are company-owned child records (no orphans). Scoped to the
+  // caller's distributor — a rep may read/add contacts for any company in the
+  // tenant, which the "add contact" flow needs when it attaches to a company
+  // another rep owns. `contact.distributorId` makes the tenant check one-table.
+
+  /** A company in the caller's distributor (any owner), or null. */
+  async getCompanyInDistributor(ctx: AuthContext, companyId: string) {
+    const distributorId = requireDistributorScope(ctx);
     const db = getDb();
-    await db
-      .update(company)
-      .set({
-        decisionMaker: {
-          name: dm.name.trim(),
-          title: dm.title?.trim() || null,
-          phone: dm.phone?.trim() || null,
-          email: dm.email?.trim() || null,
-          notes: dm.notes?.trim() || null,
-        },
-        decisionMakerAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(company.id, companyId));
+    const rows = await db
+      .select()
+      .from(company)
+      .where(and(eq(company.id, companyId), eq(company.distributorId, distributorId)))
+      .limit(1);
+    return rows[0] ?? null;
   },
 
-  async removeDecisionMaker(ctx: AuthContext, companyId: string) {
-    const target = await this.getCompanyInScope(ctx, companyId);
+  /** A contact in the caller's distributor, or null. */
+  async getContactInScope(ctx: AuthContext, contactId: string) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(contact)
+      .where(and(eq(contact.id, contactId), eq(contact.distributorId, distributorId)))
+      .limit(1);
+    return rows[0] ?? null;
+  },
+
+  /** Contacts for a company in scope — decision-makers first, then newest. */
+  async listContacts(ctx: AuthContext, companyId: string) {
+    const target = await this.getCompanyInDistributor(ctx, companyId);
     if (!target) throw new NotFoundError("Company not found in scope");
     const db = getDb();
-    await db
-      .update(company)
-      .set({ decisionMaker: null, decisionMakerAt: null, updatedAt: new Date() })
-      .where(eq(company.id, companyId));
+    return db
+      .select()
+      .from(contact)
+      .where(eq(contact.companyId, companyId))
+      .orderBy(desc(contact.isDecisionMaker), desc(contact.createdAt));
+  },
+
+  async addContact(
+    ctx: AuthContext,
+    companyId: string,
+    fields: { firstName: string; lastName?: string; email?: string; phone?: string; title?: string; isDecisionMaker?: boolean; notes?: string },
+  ) {
+    const target = await this.getCompanyInDistributor(ctx, companyId);
+    if (!target) throw new NotFoundError("Company not found in scope");
+    if (!fields.firstName.trim()) throw new ForbiddenError("A first name is required");
+    const db = getDb();
+    const [row] = await db
+      .insert(contact)
+      .values({
+        distributorId: target.distributorId,
+        companyId,
+        firstName: fields.firstName.trim(),
+        lastName: fields.lastName?.trim() || null,
+        email: fields.email?.trim() || null,
+        phone: fields.phone?.trim() || null,
+        title: fields.title?.trim() || null,
+        isDecisionMaker: fields.isDecisionMaker ?? false,
+        notes: fields.notes?.trim() || null,
+        createdByUserId: ctx.userId,
+      })
+      .returning({ id: contact.id });
+    return { id: row.id };
+  },
+
+  async updateContact(
+    ctx: AuthContext,
+    contactId: string,
+    fields: { firstName?: string; lastName?: string; email?: string; phone?: string; title?: string; isDecisionMaker?: boolean; notes?: string },
+  ) {
+    const existing = await this.getContactInScope(ctx, contactId);
+    if (!existing) throw new NotFoundError("Contact not found in scope");
+    if (fields.firstName !== undefined && !fields.firstName.trim()) throw new ForbiddenError("A first name is required");
+    const set: Partial<typeof contact.$inferInsert> = { updatedAt: new Date() };
+    if (fields.firstName !== undefined) set.firstName = fields.firstName.trim();
+    if (fields.lastName !== undefined) set.lastName = fields.lastName.trim() || null;
+    if (fields.email !== undefined) set.email = fields.email.trim() || null;
+    if (fields.phone !== undefined) set.phone = fields.phone.trim() || null;
+    if (fields.title !== undefined) set.title = fields.title.trim() || null;
+    if (fields.isDecisionMaker !== undefined) set.isDecisionMaker = fields.isDecisionMaker;
+    if (fields.notes !== undefined) set.notes = fields.notes.trim() || null;
+    const db = getDb();
+    await db.update(contact).set(set).where(eq(contact.id, contactId));
+  },
+
+  async setContactDecisionMaker(ctx: AuthContext, contactId: string, isDecisionMaker: boolean) {
+    const existing = await this.getContactInScope(ctx, contactId);
+    if (!existing) throw new NotFoundError("Contact not found in scope");
+    const db = getDb();
+    await db.update(contact).set({ isDecisionMaker, updatedAt: new Date() }).where(eq(contact.id, contactId));
+  },
+
+  async removeContact(ctx: AuthContext, contactId: string) {
+    const existing = await this.getContactInScope(ctx, contactId);
+    if (!existing) throw new NotFoundError("Contact not found in scope");
+    const db = getDb();
+    await db.delete(contact).where(eq(contact.id, contactId));
   },
 
   /** Record that a quote was sent (increments the company's quote count). */
@@ -1984,7 +2059,7 @@ export const data = {
           id: company.id,
           ownerUserId: company.ownerUserId,
           lifecycleState: company.lifecycleState,
-          decisionMaker: company.decisionMaker,
+          hasDm: hasDecisionMakerSql,
           quoteCount: company.quoteCount,
         })
         .from(company)
@@ -2021,7 +2096,7 @@ export const data = {
       (byCompany.get(c.id) ?? []).some((a) => isContact(a.outcome)),
     ).length;
     const opportunities = pool.filter((c) => c.lifecycleState === "opp").length;
-    const decisionMakers = pool.filter((c) => c.decisionMaker != null).length;
+    const decisionMakers = pool.filter((c) => c.hasDm).length;
 
     const periodActs = acts.filter((a) => a.createdAt >= since);
     const perRep = reps.map((r) => {
@@ -2030,7 +2105,7 @@ export const data = {
       const attempts = ra.filter((a) => isAttempt(a.outcome)).length;
       const dm = ra.filter((a) => a.outcome === "decision_maker").length;
       const opp = mine.filter((c) => c.lifecycleState === "opp").length;
-      const pdm = mine.filter((c) => c.decisionMaker != null).length;
+      const pdm = mine.filter((c) => c.hasDm).length;
       const quoted = mine.filter((c) => (c.quoteCount ?? 0) > 0).length;
       const target = r.dailyTarget ?? 0;
       const denom = target * workingDays;

@@ -92,6 +92,13 @@
       "when": 1795788904430,
       "tag": "0012_drop_external_import_id",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795957249020,
+      "tag": "0013_add_contact_table",
+      "breakpoints": true
     }
   ]
 }

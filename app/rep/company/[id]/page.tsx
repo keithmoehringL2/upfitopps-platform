@@ -5,7 +5,7 @@ import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { LogOutcomeForm } from "./log-form";
-import { DecisionMakerSection, QuoteSection, type DecisionMaker } from "./detail-extras";
+import { ContactsSection, QuoteSection } from "./detail-extras";
 
 export default async function RepCompanyPage({
   params,
@@ -18,10 +18,11 @@ export default async function RepCompanyPage({
   const company = await data.getCompanyInScope(ctx, id);
   if (!company) notFound();
 
-  const [interactions, queue, distributor] = await Promise.all([
+  const [interactions, queue, distributor, contacts] = await Promise.all([
     data.listInteractions(ctx, id),
     data.listRepQueue(ctx),
     data.getDistributorById(ctx.distributorId!),
+    data.listContacts(ctx, id),
   ]);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -183,11 +184,7 @@ export default async function RepCompanyPage({
           <LogOutcomeForm companyId={company.id} />
         </div>
 
-        <DecisionMakerSection
-          companyId={company.id}
-          initial={(company.decisionMaker as DecisionMaker | null) ?? null}
-          confirmedAt={company.decisionMakerAt ? fmtDate(company.decisionMakerAt) : null}
-        />
+        <ContactsSection companyId={company.id} contacts={contacts} />
 
         <QuoteSection companyId={company.id} count={company.quoteCount ?? 0} />
       </div>

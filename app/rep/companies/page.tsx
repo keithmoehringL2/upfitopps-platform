@@ -4,9 +4,11 @@ import { data } from "@/lib/db/gateway";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { ContactsTable } from "./contacts-table";
 
-// Rep "My Contacts": every company the rep owns, with filters. Read through the
-// tenant-scoped gateway (rep scope = owned companies).
-export default async function RepContactsPage() {
+// Rep "Companies": the rep's company directory (every company they own), with
+// filters. People are found by opening a company and reading its contacts — this
+// is the company-centric model, so there is no standalone contacts list. Read
+// through the tenant-scoped gateway (rep scope = owned companies).
+export default async function RepCompaniesPage() {
   const ctx = await requireRep();
   const [companies, distributor] = await Promise.all([
     data.listCompanies(ctx),

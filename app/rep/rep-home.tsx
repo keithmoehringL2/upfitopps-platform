@@ -190,7 +190,7 @@ export function RepHome(props: Props) {
         }}
       >
         <NavButton icon="ph-map-pin" label="ZIP" onClick={() => open("zip")} />
-        <NavLink icon="ph-address-book" label="Contacts" href="/rep/contacts" />
+        <NavLink icon="ph-buildings" label="Companies" href="/rep/companies" />
         {leaderboardEnabled && <NavButton icon="ph-trophy" label="Leaders" onClick={() => open("leaders")} />}
       </nav>
 

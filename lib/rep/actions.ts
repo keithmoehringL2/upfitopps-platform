@@ -138,37 +138,71 @@ export async function getLeaderboardAction(
   return data.getLeaderboard(ctx, period);
 }
 
-// ───────────────────────── Decision-maker + quote ────────────────────────
+// ───────────────────────── Contacts + quote ──────────────────────────────
 
 type RepResult = { ok?: true; error?: string };
 
-export async function saveDecisionMakerAction(
-  companyId: string,
-  dm: { name: string; title?: string; phone?: string; email?: string; notes?: string },
-): Promise<RepResult> {
+export type ContactFields = {
+  firstName: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  title?: string;
+  isDecisionMaker?: boolean;
+  notes?: string;
+};
+
+export async function addContactAction(companyId: string, fields: ContactFields): Promise<RepResult & { id?: string }> {
   const ctx = await getAuthContext();
   if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
-  if (!dm.name.trim()) return { error: "Enter a name." };
+  if (!fields.firstName.trim()) return { error: "Enter a first name." };
   try {
-    await data.saveDecisionMaker(ctx, companyId, dm);
+    const { id } = await data.addContact(ctx, companyId, fields);
     revalidatePath(`/rep/company/${companyId}`);
     revalidatePath("/manager");
-    return { ok: true };
+    return { ok: true, id };
   } catch {
-    return { error: "Could not save the decision-maker." };
+    return { error: "Could not add the contact." };
   }
 }
 
-export async function removeDecisionMakerAction(companyId: string): Promise<RepResult> {
+export async function updateContactAction(contactId: string, companyId: string, fields: ContactFields): Promise<RepResult> {
   const ctx = await getAuthContext();
   if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (fields.firstName !== undefined && !fields.firstName.trim()) return { error: "Enter a first name." };
   try {
-    await data.removeDecisionMaker(ctx, companyId);
+    await data.updateContact(ctx, contactId, fields);
     revalidatePath(`/rep/company/${companyId}`);
     revalidatePath("/manager");
     return { ok: true };
   } catch {
-    return { error: "Could not remove the decision-maker." };
+    return { error: "Could not save the contact." };
+  }
+}
+
+export async function setContactDecisionMakerAction(contactId: string, companyId: string, isDecisionMaker: boolean): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  try {
+    await data.setContactDecisionMaker(ctx, contactId, isDecisionMaker);
+    revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath("/manager");
+    return { ok: true };
+  } catch {
+    return { error: "Could not update the contact." };
+  }
+}
+
+export async function removeContactAction(contactId: string, companyId: string): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  try {
+    await data.removeContact(ctx, contactId);
+    revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath("/manager");
+    return { ok: true };
+  } catch {
+    return { error: "Could not remove the contact." };
   }
 }
 

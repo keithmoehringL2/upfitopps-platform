@@ -329,6 +329,40 @@ export const interaction = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Contacts — people at a company. A child record of `company`: companyId is
+// NOT NULL (no orphan contacts — everything runs through the company record).
+// A company can have MANY contacts and many decision-makers (isDecisionMaker
+// per contact). Supersedes the single company.decision_maker jsonb.
+// ---------------------------------------------------------------------------
+export const contact = pgTable(
+  "contact",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    distributorId: uuid("distributor_id")
+      .notNull()
+      .references(() => distributor.id),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => company.id),
+    firstName: text("first_name").notNull(),
+    lastName: text("last_name"),
+    email: text("email"),
+    phone: text("phone"),
+    title: text("title"),
+    isDecisionMaker: boolean("is_decision_maker").notNull().default(false),
+    // Optional free-text; also preserves the old decision-maker's notes on migration.
+    notes: text("notes"),
+    createdByUserId: uuid("created_by_user_id").references(() => user.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("contact_company_idx").on(t.companyId),
+    index("contact_distributor_idx").on(t.distributorId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
 // Program ↔ distributor assignment (manufacturer scoping)
 // ---------------------------------------------------------------------------
 export const programDistributor = pgTable(
