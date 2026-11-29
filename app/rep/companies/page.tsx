@@ -48,10 +48,16 @@ export default async function RepCompaniesPage() {
           zIndex: 2,
         }}
       >
-        <Link href="/rep" className="btn btn-ghost" style={{ paddingLeft: 0, minHeight: 44, fontSize: 15 }}>
-          <i className="ph-duotone ph-caret-left" />
-          <span>Queue</span>
-        </Link>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Link href="/rep" className="btn btn-ghost" style={{ paddingLeft: 0, minHeight: 44, fontSize: 15 }}>
+            <i className="ph-duotone ph-caret-left" />
+            <span>Queue</span>
+          </Link>
+          <Link href="/rep/add-contact" className="btn btn-secondary" style={{ minHeight: 40 }}>
+            <i className="ph-duotone ph-user-plus" />
+            <span>Add contact</span>
+          </Link>
+        </div>
       </header>
 
       <div style={{ padding: "16px 20px 48px" }}>

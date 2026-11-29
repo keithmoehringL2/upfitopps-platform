@@ -206,6 +206,44 @@ export async function removeContactAction(contactId: string, companyId: string):
   }
 }
 
+// ── Standalone "add contact": resolve the company, then attach ───────────────
+
+export type ResolveCompanyResult =
+  | { ok: true; domainMatch: { id: string; name: string } | null; nameMatches: { id: string; name: string; city: string | null; score: number; reasons: string[] }[]; emailDomain: string | null }
+  | { ok: false; error: string };
+
+export async function resolveContactCompanyAction(email: string, companyName: string): Promise<ResolveCompanyResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { ok: false, error: "You are not signed in as a rep." };
+  try {
+    const res = await data.resolveCompanyForContact(ctx, { email, companyName });
+    return { ok: true, ...res };
+  } catch {
+    return { ok: false, error: "Could not look up companies." };
+  }
+}
+
+/** Create a company (or reuse one matching the email domain), then add the contact. */
+export async function addContactToNewCompanyAction(
+  companyName: string,
+  emailDomain: string | null,
+  fields: ContactFields,
+): Promise<RepResult & { companyId?: string }> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!companyName.trim()) return { error: "Enter a company name." };
+  if (!fields.firstName.trim()) return { error: "Enter a first name." };
+  try {
+    const { id: companyId } = await data.createCompanyForContact(ctx, { name: companyName, emailDomain });
+    await data.addContact(ctx, companyId, fields);
+    revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath("/manager");
+    return { ok: true, companyId };
+  } catch {
+    return { error: "Could not create the company and contact." };
+  }
+}
+
 export async function recordQuoteAction(companyId: string): Promise<RepResult & { count?: number }> {
   const ctx = await getAuthContext();
   if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };

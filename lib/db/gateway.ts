@@ -24,7 +24,8 @@ import {
   type MappedRecord,
   type ImportDecisions,
 } from "../import/engine";
-import type { MatchTarget } from "../match/suggest";
+import { suggestMatches, type MatchTarget } from "../match/suggest";
+import { rootDomain } from "../util/domain";
 import type { AuthContext } from "../auth/context";
 import { isManufacturerRole } from "../auth/context";
 import { outcomeMeta, type OutcomeValue } from "../rep/outcomes";
@@ -1862,6 +1863,64 @@ export const data = {
     if (!existing) throw new NotFoundError("Contact not found in scope");
     const db = getDb();
     await db.delete(contact).where(eq(contact.id, contactId));
+  },
+
+  /**
+   * Resolve which company a new contact belongs to, searching ALL companies in
+   * the rep's distributor. First by the contact email's domain (the reliable
+   * signal — reuses rootDomain + the company domain identity), then a fuzzy
+   * company-name match (reuses suggestMatches). The caller picks a match or
+   * creates a new company.
+   */
+  async resolveCompanyForContact(
+    ctx: AuthContext,
+    input: { email?: string; companyName?: string },
+  ) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    const companies = await db
+      .select({ id: company.id, name: company.name, rootDomain: company.rootDomain, city: company.city, phone: company.phone, zip: company.zip, address: company.address })
+      .from(company)
+      .where(eq(company.distributorId, distributorId));
+
+    const emailDomain = rootDomain((input.email ?? "").split("@")[1] ?? null);
+    const domainHit = emailDomain ? companies.find((c) => c.rootDomain === emailDomain) : undefined;
+    const domainMatch = domainHit ? { id: domainHit.id, name: domainHit.name } : null;
+
+    let nameMatches: { id: string; name: string; city: string | null; score: number; reasons: string[] }[] = [];
+    if ((input.companyName ?? "").trim()) {
+      const targets: MatchTarget[] = companies.map((c) => ({ id: c.id, name: c.name, phone: c.phone, zip: c.zip, address: c.address }));
+      nameMatches = suggestMatches({ name: input.companyName!.trim() }, targets)
+        .filter((m) => m.id !== domainMatch?.id) // don't repeat the domain hit
+        .map((m) => ({ id: m.id, name: m.name, city: companies.find((c) => c.id === m.id)?.city ?? null, score: m.score, reasons: m.reasons }));
+    }
+
+    return { domainMatch, nameMatches, emailDomain };
+  },
+
+  /**
+   * Create a company for a rep (owned by them), or return the existing one if a
+   * company with the email domain already exists — never creates a duplicate
+   * domain. Used by the "add contact → new company" path.
+   */
+  async createCompanyForContact(ctx: AuthContext, input: { name: string; emailDomain?: string | null }) {
+    const distributorId = requireDistributorScope(ctx);
+    if (!input.name.trim()) throw new ForbiddenError("A company name is required");
+    const db = getDb();
+    const rd = rootDomain(input.emailDomain ?? null);
+    if (rd) {
+      const [existing] = await db
+        .select({ id: company.id })
+        .from(company)
+        .where(and(eq(company.distributorId, distributorId), eq(company.rootDomain, rd)))
+        .limit(1);
+      if (existing) return { id: existing.id, created: false };
+    }
+    const [row] = await db
+      .insert(company)
+      .values({ distributorId, name: input.name.trim(), rootDomain: rd, ownerUserId: ctx.userId })
+      .returning({ id: company.id });
+    return { id: row.id, created: true };
   },
 
   /** Record that a quote was sent (increments the company's quote count). */
