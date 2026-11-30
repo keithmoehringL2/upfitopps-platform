@@ -273,6 +273,20 @@ export async function addManufacturerUserAction(
   }
 }
 
+/** Permanently delete a manufacturer portal user (admin). */
+export async function deleteManufacturerUserAction(userId: string): Promise<AdminResult> {
+  const ctx = await adminCtx();
+  if (!ctx) return { ok: false, error: "Not signed in as an admin." };
+  try {
+    const { manufacturerId } = await data.deleteManufacturerUser(ctx, userId);
+    revalidatePath("/admin/manufacturers");
+    if (manufacturerId) revalidatePath(`/admin/manufacturers/${manufacturerId}`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Could not delete the user." };
+  }
+}
+
 export async function setAssignmentRepAction(
   programDistributorId: string,
   regionalRepUserId: string | null,

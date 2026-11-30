@@ -482,7 +482,7 @@ export const data = {
   async getManufacturersDetail(ctx: AuthContext) {
     requireAdmin(ctx);
     const db = getDb();
-    const [mfrs, mUsers, assigns] = await Promise.all([
+    const [mfrs, mUsers, assigns, progs] = await Promise.all([
       db.select({ id: manufacturer.id, name: manufacturer.name, status: manufacturer.status }).from(manufacturer).orderBy(manufacturer.name),
       db
         .select({ id: user.id, name: user.name, email: user.email, role: user.role, manufacturerId: user.manufacturerId })
@@ -492,6 +492,7 @@ export const data = {
       db
         .select({
           pdId: programDistributor.id,
+          distributorId: programDistributor.distributorId,
           distributorName: distributor.name,
           cohort: programDistributor.cohort,
           regionalRepUserId: programDistributor.regionalRepUserId,
@@ -502,6 +503,10 @@ export const data = {
         .innerJoin(manufacturerProgram, eq(programDistributor.programId, manufacturerProgram.id))
         .innerJoin(distributor, eq(programDistributor.distributorId, distributor.id))
         .orderBy(distributor.name),
+      db
+        .select({ id: manufacturerProgram.id, name: manufacturerProgram.name, code: manufacturerProgram.code, manufacturerId: manufacturerProgram.manufacturerId })
+        .from(manufacturerProgram)
+        .orderBy(manufacturerProgram.name),
     ]);
 
     return mfrs.map((m) => {
@@ -512,9 +517,10 @@ export const data = {
         status: m.status,
         users: users.map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role })),
         regionals: users.filter((u) => u.role === "mfr_regional").map((u) => ({ id: u.id, name: u.name, email: u.email })),
+        programs: progs.filter((p) => p.manufacturerId === m.id).map((p) => ({ id: p.id, name: p.name, code: p.code })),
         assignments: assigns
           .filter((a) => a.manufacturerId === m.id)
-          .map((a) => ({ pdId: a.pdId, distributorName: a.distributorName, cohort: a.cohort, programName: a.programName, regionalRepUserId: a.regionalRepUserId })),
+          .map((a) => ({ pdId: a.pdId, distributorId: a.distributorId, distributorName: a.distributorName, cohort: a.cohort, programName: a.programName, regionalRepUserId: a.regionalRepUserId })),
       };
     });
   },
@@ -579,6 +585,46 @@ export const data = {
       targetId: programDistributorId,
       after: { regionalRepUserId: regionalRepUserId || null },
     });
+  },
+
+  /** One manufacturer with its portal users and program assignments. Admin-only. */
+  async getManufacturerDetail(ctx: AuthContext, manufacturerId: string) {
+    const all = await this.getManufacturersDetail(ctx);
+    return all.find((m) => m.id === manufacturerId) ?? null;
+  },
+
+  /**
+   * Permanently delete a manufacturer portal user. Admin-only. Clears every
+   * reference first: unassigns them as regional rep on program assignments,
+   * ends their sessions, drops their sign-in/setup tokens, and keeps audit
+   * history (actor set to null) — then removes the user and logs it.
+   */
+  async deleteManufacturerUser(ctx: AuthContext, userId: string) {
+    requireAdmin(ctx);
+    const db = getDb();
+    const [u] = await db
+      .select({ id: user.id, email: user.email, role: user.role, manufacturerId: user.manufacturerId })
+      .from(user)
+      .where(eq(user.id, userId))
+      .limit(1);
+    if (!u || (u.role !== "mfr_regional" && u.role !== "mfr_leadership")) throw new NotFoundError("Portal user not found");
+
+    await db.transaction(async (tx) => {
+      await tx.update(programDistributor).set({ regionalRepUserId: null }).where(eq(programDistributor.regionalRepUserId, userId));
+      await tx.delete(session).where(eq(session.userId, userId));
+      await tx.delete(emailVerificationToken).where(eq(emailVerificationToken.userId, userId));
+      await tx.delete(managerMessageDismissal).where(eq(managerMessageDismissal.userId, userId));
+      await tx.update(auditLog).set({ actorUserId: null }).where(eq(auditLog.actorUserId, userId));
+      await tx.delete(user).where(eq(user.id, userId));
+      await writeAudit(tx as unknown as ReturnType<typeof getDb>, {
+        actorUserId: ctx.userId,
+        action: "manufacturer.user_deleted",
+        targetType: "manufacturer",
+        targetId: u.manufacturerId ?? userId,
+        before: { email: u.email, role: u.role },
+      });
+    });
+    return { manufacturerId: u.manufacturerId };
   },
 
   /** Admin lookup of a manufacturer portal user (for issuing a setup link). */
