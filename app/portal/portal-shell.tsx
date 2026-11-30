@@ -1,4 +1,5 @@
 import { portalLogout } from "@/lib/auth/actions";
+import { SignOutButton } from "@/app/hard-nav";
 import { BrandMark } from "@/app/brand-mark";
 
 // Manufacturer portal chrome: platform-red header with the manufacturer name, a
@@ -42,9 +43,7 @@ export function PortalShell({
               {userRole === "mfr_leadership" ? "Leadership" : "Regional"}
             </span>
           </div>
-          <form action={portalLogout}>
-            <button type="submit" className="btn btn-ghost" style={{ minHeight: 36, fontSize: 13 }}>Sign out</button>
-          </form>
+          <SignOutButton action={portalLogout} className="btn btn-ghost" style={{ minHeight: 36, fontSize: 13 }} />
         </div>
       </header>
 

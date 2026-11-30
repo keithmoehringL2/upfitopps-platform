@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { adminLogout } from "@/lib/auth/actions";
+import { SignOutButton } from "@/app/hard-nav";
 import { BrandMark } from "@/app/brand-mark";
 
 // Shared L2 Admin chrome: platform-red top bar + nav (Distributors /
@@ -65,11 +66,7 @@ export function AdminShell({
             <span style={{ fontSize: 14, fontWeight: 600 }}>{userName ?? "L2 Admin"}</span>
             <span style={{ fontSize: 12, color: "var(--neutral-700)" }}>L2 Digital</span>
           </div>
-          <form action={adminLogout}>
-            <button type="submit" className="btn btn-ghost" style={{ minHeight: 36, fontSize: 13 }}>
-              Sign out
-            </button>
-          </form>
+          <SignOutButton action={adminLogout} className="btn btn-ghost" style={{ minHeight: 36, fontSize: 13 }} />
         </div>
       </header>
 

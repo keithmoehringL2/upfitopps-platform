@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { portalLogin } from "@/lib/auth/actions";
+import { useHardNavWhen } from "@/app/hard-nav";
 
 const inputStyle: React.CSSProperties = {
   display: "block",
@@ -17,6 +18,7 @@ const inputStyle: React.CSSProperties = {
 
 export function PortalLoginForm() {
   const [state, action, pending] = useActionState(portalLogin, undefined);
+  useHardNavWhen(state?.ok, "/"); // portal.<root>/ → the manufacturer Overview
 
   return (
     <form action={action} style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 24 }}>

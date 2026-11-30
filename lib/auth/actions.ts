@@ -47,12 +47,19 @@ export async function logout(): Promise<void> {
   redirect("/login");
 }
 
+// Admin + portal sign-in/out DON'T redirect server-side. A server-action
+// redirect is rendered inside Next without going back through proxy.ts, so on
+// the admin/portal subdomains it skipped the host rewrite and showed the apex
+// page ("/" → marketing homepage, "/login" → manager sign-in). Instead these
+// return { ok: true } and the browser does a full navigation (see
+// app/hard-nav.tsx), which the subdomain routing handles.
+
 // L2 Admin password login. Served on the reserved `admin` subdomain, so paths
 // here are host-relative to admin.<root> (the proxy rewrites them to /admin*).
 export async function adminLogin(
-  _prev: { error?: string } | undefined,
+  _prev: { error?: string; ok?: true } | undefined,
   formData: FormData,
-): Promise<{ error?: string } | undefined> {
+): Promise<{ error?: string; ok?: true } | undefined> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
 
@@ -77,20 +84,19 @@ export async function adminLogin(
   }
 
   await createSession(u.id);
-  redirect("/"); // admin.<root>/ → the Distributors list
+  return { ok: true }; // the form then loads admin.<root>/ (Distributors list)
 }
 
 export async function adminLogout(): Promise<void> {
-  await deleteSession();
-  redirect("/login");
+  await deleteSession(); // the button then loads admin.<root>/login
 }
 
 // Manufacturer portal login (Flow C). Served on the reserved `portal` subdomain;
 // paths are host-relative to portal.<root> (the proxy rewrites them to /portal*).
 export async function portalLogin(
-  _prev: { error?: string } | undefined,
+  _prev: { error?: string; ok?: true } | undefined,
   formData: FormData,
-): Promise<{ error?: string } | undefined> {
+): Promise<{ error?: string; ok?: true } | undefined> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
 
@@ -111,12 +117,11 @@ export async function portalLogin(
   }
 
   await createSession(u.id);
-  redirect("/"); // portal.<root>/ → the manufacturer Overview
+  return { ok: true }; // the form then loads portal.<root>/ (manufacturer Overview)
 }
 
 export async function portalLogout(): Promise<void> {
-  await deleteSession();
-  redirect("/login");
+  await deleteSession(); // the button then loads portal.<root>/login
 }
 
 // Manager first-time password setup (and reset): consume the emailed token, set

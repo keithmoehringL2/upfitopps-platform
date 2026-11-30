@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { adminLogin } from "@/lib/auth/actions";
+import { useHardNavWhen } from "@/app/hard-nav";
 
 const inputStyle: React.CSSProperties = {
   display: "block",
@@ -17,6 +18,7 @@ const inputStyle: React.CSSProperties = {
 
 export function AdminLoginForm() {
   const [state, action, pending] = useActionState(adminLogin, undefined);
+  useHardNavWhen(state?.ok, "/"); // admin.<root>/ → the Distributors list
 
   return (
     <form action={action} style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 24 }}>
