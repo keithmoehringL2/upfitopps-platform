@@ -252,12 +252,11 @@ export default function HomePage() {
           <div className={s.problemText}>
             <p className={s.eyebrow}>Typical sales rep priorities</p>
             <h2 id="ladder-h" className={s.h2}>Your reps aren’t avoiding prospecting.</h2>
-            <p className={s.lead}>Your reps have quotes to prepare, customers to serve, and incoming leads to handle.</p>
+            <p className={s.lead}>Typical distributor reps have competiting priorities: Quotes to prepare, customers to serve, and incoming leads to handle.</p>
             <p className={s.lead}>
-              They are prioritizing immediate opportunities and active buying signals over time-consuming research with
-              delayed payoffs.
+              They are prioritizing quick wins and active buying signals. Prospecting is time-consuming work with delayed payoffs (if any).
             </p>
-            <p className={s.lead}>But, that time-consuming research is how vehicle equipment upfitters grow market share.</p>
+            <p className={s.lead}>But, growing your market requires cold lead prospecting.</p>
           </div>
 
           <ol aria-label="Where a rep's day goes, in order" className={s.ladder}>
@@ -275,7 +274,7 @@ export default function HomePage() {
             </li>
             <li className={`${s.rung} ${s.r4}`}>
               <span className={s.rungNum}>04</span>
-              <div className={s.rungText}>Companies that aren’t calling you yet</div>
+              <div className={s.rungText}>Cold prospects</div>
             </li>
           </ol>
         </section>
@@ -283,7 +282,7 @@ export default function HomePage() {
         <section aria-label="Our position" className={`${s.container} ${s.position}`}>
           <p className={s.statement}>
             You don’t need to change your sales team’s priorities.{" "}
-            <span className={s.teal}>You need to make proactive outreach easier.</span>
+            <span className={s.teal}>You need to make proactive outreach fast and easier.</span>
           </p>
         </section>
 
@@ -293,7 +292,7 @@ export default function HomePage() {
             <div className={`${s.twoCol} ${s.howHead}`}>
               <h2 id="how-h" className={s.h2Big}>Everything your team needs to proactively grow sales.</h2>
               <p className={s.lead} style={{ maxWidth: "30em" }}>
-                We find the prospects. The platform keeps outreach moving. Managers see what’s working.
+                We find the prospects. The platform prioritized outreach. Managers see what’s working.
               </p>
             </div>
 
@@ -305,8 +304,7 @@ export default function HomePage() {
                   <h3 className={s.h3}>We find the prospects.</h3>
                   <p>Stop spending valuable selling time researching companies and tracking down contact information.</p>
                   <p>
-                    We deliver a researched, prioritized database of commercial fleet operators in your market, with
-                    company details, fleet information, contact information, and potential decision-makers.
+                    We deliver a researched, prioritized database of commercial fleet operators in your market, with company details, fleet insights, contact information, and potential decision-makers.
                   </p>
                   <p className={s.tagline}>Less research. More time selling.</p>
                 </div>
@@ -333,12 +331,10 @@ export default function HomePage() {
                 <div className={s.featureCopy}>
                   <h3 className={s.h3}>We make outreach simple.</h3>
                   <p>
-                    Every morning, your sales reps receive a prioritized list of companies to call. Prospects, scheduled
-                    follow-ups, and existing-customer check-ins are organized in one mobile-friendly system.
+                    Every morning, your sales reps receive a prioritized list of companies to call in their email. Prospects, scheduled follow-ups, and existing-customer check-ins are organized in one mobile-friendly system.
                   </p>
                   <p>
-                    Your team knows who to call, has the information needed for a relevant conversation, and can log the
-                    outcome in seconds.
+                    Your team knows who to call, has quick-access to relevant talking points, and can log the outcome in seconds.
                   </p>
                   <p className={s.tagline}>More consistent outreach. Less administrative work.</p>
                 </div>
@@ -364,12 +360,10 @@ export default function HomePage() {
                 <div className={s.featureCopy}>
                   <h3 className={s.h3}>We make progress visible.</h3>
                   <p>
-                    See who’s actively reaching out, how frequently they’re making contact, and which conversations are
-                    uncovering opportunities.
+                    See who on your team is actively reaching out, how frequently they’re making contact, and which conversations are uncovering opportunities.
                   </p>
                   <p>
-                    Managers get a clear view of proactive outreach activity across the team, with the ability to manage
-                    prospects, assign accounts, and monitor results.
+                    Managers get a clear view of proactive outreach activity across the team, with the ability to manage prospects, assign accounts, and monitor results.
                   </p>
                   <p className={s.tagline}>Less guesswork. More accountability.</p>
                 </div>
@@ -480,9 +474,7 @@ export default function HomePage() {
               <h2 id="cad-h" className={s.h2Cad}>Stay in front of prospects and customers.</h2>
               <div className={s.cadCopy}>
                 <p className={s.lead}>
-                  Commercial vehicle needs don’t always follow a predictable schedule. A prospect may not need an upfit
-                  today, but could have a project next month. An existing customer might go six months without purchasing
-                  another vehicle.
+                  Commercial vehicle needs don’t always follow a predictable schedule. A prospect may not need an upfit today, but could have a project next month. An existing customer might go six months without purchasing another vehicle.
                 </p>
                 <p className={s.lead}>UpfitOutreach helps your team proactively stay in front of both.</p>
               </div>
@@ -554,8 +546,7 @@ export default function HomePage() {
                 <h2 id="vis-h" className={s.h2Vis}>Know who’s proactively growing your business.</h2>
               </div>
               <p className={`${s.lead} ${s.visLead}`}>
-                Your sales team is already busy. But activity alone doesn’t tell you whether they’re building tomorrow’s
-                business. UpfitOutreach gives owners and managers visibility into proactive outreach.
+                Your sales team is already busy. But activity alone doesn’t tell you whether they’re building tomorrow’s business. UpfitOutreach gives owners and managers visibility into proactive outreach.
               </p>
             </div>
 
@@ -600,8 +591,7 @@ export default function HomePage() {
 
             <div className={`${s.twoCol} ${s.visClose}`}>
               <p className={s.visCloseCopy}>
-                See what’s happening across your team, manage lead assignments, and reinforce the activities that create
-                future opportunities.
+                See what’s happening across your team, manage lead assignments, and reinforce the activities that create future opportunities.
               </p>
               <p className={s.visCloseLine}>
                 Track proactive growth — <span className={s.orange}>not just incoming business.</span>
@@ -628,7 +618,7 @@ export default function HomePage() {
                 <li>
                   <strong>Researched and prioritized company profiles</strong>
                   <br />
-                  <span className={s.planItemSub}>Fleet information, industry, contact details, and potential decision-makers.</span>
+                  <span className={s.planItemSub}>Fleet insights, industry, contact details, and potential decision-makers.</span>
                 </li>
                 <li>
                   <strong>Your fully configured sales outreach platform</strong>
@@ -654,8 +644,7 @@ export default function HomePage() {
                 <li>Manager reporting, outreach tracking, and lead management</li>
               </ul>
               <p className={s.planNote}>
-                <strong>Also included:</strong> Activity history, decision-maker tracking, manager email summaries, ongoing
-                platform maintenance, routine technical support, and sales insights.
+                <strong>Also included:</strong> Activity history, decision-maker tracking, manager email summaries, ongoing platform maintenance, routine technical support, and sales insights.
               </p>
               <p className={s.reps}>Includes up to 3 sales reps. Additional reps are $85/month each.</p>
             </div>
