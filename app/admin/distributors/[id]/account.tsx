@@ -64,6 +64,7 @@ export function DistributorAccount({ account }: { account: AccountData }) {
   const [statusBusy, setStatusBusy] = useState(false);
 
   // Editable draft (branding + users + programs), saved together via the bar.
+  const [name, setName] = useState(d.name);
   const [color, setColor] = useState(d.primaryColor);
   const [color2, setColor2] = useState(d.secondaryColor ?? "#fc4c02");
   const [logo, setLogo] = useState<string | null>(d.logoUrl);
@@ -83,8 +84,8 @@ export function DistributorAccount({ account }: { account: AccountData }) {
   );
 
   const snapshot = useMemo(
-    () => JSON.stringify({ color, color2, logo, mgr, reps, progs }),
-    [color, color2, logo, mgr, reps, progs],
+    () => JSON.stringify({ name, color, color2, logo, mgr, reps, progs }),
+    [name, color, color2, logo, mgr, reps, progs],
   );
   const [baseline, setBaseline] = useState(snapshot);
   const dirty = snapshot !== baseline;
@@ -108,7 +109,9 @@ export function DistributorAccount({ account }: { account: AccountData }) {
 
   async function save() {
     setSaving(true); setNote("");
+    if (!name.trim()) { setSaving(false); setNote("Enter a distributor name."); return; }
     const res = await saveAccountAction(d.id, {
+      name: name.trim(),
       primaryColor: color,
       secondaryColor: color2,
       logoUrl: logo,
@@ -122,7 +125,7 @@ export function DistributorAccount({ account }: { account: AccountData }) {
   }
 
   function discard() {
-    setColor(d.primaryColor); setColor2(d.secondaryColor ?? "#fc4c02"); setLogo(d.logoUrl);
+    setName(d.name); setColor(d.primaryColor); setColor2(d.secondaryColor ?? "#fc4c02"); setLogo(d.logoUrl);
     setMgr({ name: account.manager?.name ?? "", email: account.manager?.email ?? "" });
     setReps(account.reps.map((r) => ({ id: r.id, name: r.name ?? "", email: r.email, target: r.dailyTarget ?? 10, status: (r.status === "disabled" ? "disabled" : r.status) as RepRow["status"] })));
     setProgs(Object.fromEntries(account.catalog.map((p) => { const a = account.assignments.find((x) => x.programId === p.id); return [p.id, { on: !!a, cohort: a?.cohort ?? "Fall 2026 cohort", regionalRepUserId: a?.regionalRepUserId ?? "" }]; })));
@@ -168,8 +171,25 @@ export function DistributorAccount({ account }: { account: AccountData }) {
         <Overview account={account} status={status} statusBusy={statusBusy} onStatus={changeStatus} />
       )}
       {tab === "branding" && (
-        <StepBranding name={d.name} color={color} setColor={setColor} color2={color2} setColor2={setColor2}
-          logoUrl={logo} logoBusy={logoBusy} logoError={logoError} onLogo={onLogo} onRemoveLogo={() => setLogo(null)} />
+        <StepBranding name={name.trim() || d.name} color={color} setColor={setColor} color2={color2} setColor2={setColor2}
+          logoUrl={logo} logoBusy={logoBusy} logoError={logoError} onLogo={onLogo} onRemoveLogo={() => setLogo(null)}
+          beforeLogo={
+            <div className="field">
+              <label htmlFor="distributor-name">Distributor name</label>
+              <input
+                id="distributor-name"
+                className="input"
+                value={name}
+                maxLength={120}
+                onChange={(e) => setName(e.target.value)}
+                style={{ minHeight: 44, fontSize: 16 }}
+              />
+              <span style={{ fontSize: 12, color: "var(--neutral-700)" }}>
+                Shown across their account and emails. Their subdomain ({d.slug}.{ROOT}) stays the same.
+              </span>
+            </div>
+          }
+        />
       )}
       {tab === "users" && <UsersEditor mgr={mgr} setMgr={setMgr} reps={reps} setReps={setReps} managerId={account.manager?.id} />}
       {tab === "programs" && <StepPrograms catalog={account.catalog} progs={progs} setProgs={setProgs} />}

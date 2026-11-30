@@ -259,9 +259,11 @@ function StepAccount({ name, onName, slug, onSlug, slugState }: {
   );
 }
 
-export function StepBranding({ name, color, setColor, color2, setColor2, logoUrl, logoBusy, logoError, onLogo, onRemoveLogo }: {
+export function StepBranding({ name, color, setColor, color2, setColor2, logoUrl, logoBusy, logoError, onLogo, onRemoveLogo, beforeLogo }: {
   name: string; color: string; setColor: (v: string) => void; color2: string; setColor2: (v: string) => void;
   logoUrl: string | null; logoBusy: boolean; logoError: string; onLogo: (f: File | null) => void; onRemoveLogo: () => void;
+  /** Optional fields shown under the Branding heading, above Logo (e.g. the name on the account page). */
+  beforeLogo?: React.ReactNode;
 }) {
   const ratio = whiteContrast(color);
   const contrast = !hexOk(color)
@@ -274,6 +276,7 @@ export function StepBranding({ name, color, setColor, color2, setColor2, logoUrl
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 48 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         <div><h3 style={H3}>Branding</h3><p style={HELP}>Logo and colors carry through the rep app, emails and manager screens.</p></div>
+        {beforeLogo}
         <div className="field">
           <label>Logo</label>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>

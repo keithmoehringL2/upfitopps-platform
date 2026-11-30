@@ -1035,6 +1035,7 @@ export const data = {
     ctx: AuthContext,
     id: string,
     payload: {
+      name?: string;
       primaryColor: string;
       secondaryColor?: string | null;
       logoUrl?: string | null;
@@ -1047,11 +1048,16 @@ export const data = {
     const db = getDb();
     const [exists] = await db.select({ id: distributor.id }).from(distributor).where(eq(distributor.id, id)).limit(1);
     if (!exists) throw new NotFoundError("Distributor not found");
+    // Display name only — the subdomain (slug) never changes here.
+    const name = payload.name?.trim();
+    if (payload.name !== undefined && !name) throw new ForbiddenError("Enter a distributor name.");
+    if (name && name.length > 120) throw new ForbiddenError("Keep the distributor name under 120 characters.");
 
     await db.transaction(async (tx) => {
       await tx
         .update(distributor)
         .set({
+          ...(name ? { name } : {}),
           primaryColor: payload.primaryColor,
           secondaryColor: payload.secondaryColor ?? null,
           logoUrl: payload.logoUrl ?? null,
@@ -1102,7 +1108,7 @@ export const data = {
         action: "distributor.updated",
         targetType: "distributor",
         targetId: id,
-        after: { reps: payload.reps.length, programs: payload.programs.length },
+        after: { ...(name ? { name } : {}), reps: payload.reps.length, programs: payload.programs.length },
       });
     });
   },

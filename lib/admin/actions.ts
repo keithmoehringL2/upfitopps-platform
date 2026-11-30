@@ -157,6 +157,7 @@ export async function deleteDistributorAction(
 }
 
 export interface SaveAccountPayload {
+  name?: string;
   primaryColor: string;
   secondaryColor?: string | null;
   logoUrl?: string | null;
