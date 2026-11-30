@@ -62,7 +62,7 @@ export function ContactsTable({ companies }: { companies: ContactRow[] }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-        <h2 style={{ margin: 0, fontSize: 27, fontWeight: 600 }}>My Contacts</h2>
+        <h2 style={{ margin: 0, fontSize: 27, fontWeight: 600 }}>My Companies</h2>
         <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>
           {rows.length} of {companies.length}
         </span>
@@ -142,7 +142,7 @@ export function ContactsTable({ companies }: { companies: ContactRow[] }) {
           </Link>
         ))}
         {rows.length === 0 && (
-          <span style={{ fontSize: 14, color: "var(--neutral-700)", paddingTop: 14 }}>No contacts match these filters.</span>
+          <span style={{ fontSize: 14, color: "var(--neutral-700)", paddingTop: 14 }}>No companies match these filters.</span>
         )}
       </div>
     </div>

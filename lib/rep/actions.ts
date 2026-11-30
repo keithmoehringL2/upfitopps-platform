@@ -227,41 +227,56 @@ export async function removeContactAction(contactId: string, companyId: string):
   }
 }
 
-// ── Standalone "add contact": resolve the company, then attach ───────────────
+// ── "Add company": find an existing match, or create one for an owner ────────
 
-export type ResolveCompanyResult =
-  | { ok: true; domainMatch: { id: string; name: string } | null; nameMatches: { id: string; name: string; city: string | null; score: number; reasons: string[] }[]; emailDomain: string | null }
-  | { ok: false; error: string };
+export type NewCompanyFields = {
+  name: string; website?: string; phone?: string; address?: string; city?: string; state?: string; zip?: string;
+  industryPrimary?: string; industrySub?: string; totalVehicles?: number | null; truckCount?: number | null;
+  vanCount?: number | null; fleetMix?: string;
+};
+export type CompanyMatch = Awaited<ReturnType<typeof data.findCompanyMatches>>["matches"][number];
 
-export async function resolveContactCompanyAction(email: string, companyName: string): Promise<ResolveCompanyResult> {
+export async function findCompanyMatchesAction(
+  fields: NewCompanyFields,
+): Promise<{ ok: true; matches: CompanyMatch[] } | { ok: false; error: string }> {
   const ctx = await getAuthContext();
   if (!ctx || ctx.role !== "rep") return { ok: false, error: "You are not signed in as a rep." };
+  if (!fields.name.trim()) return { ok: false, error: "Enter a company name." };
   try {
-    const res = await data.resolveCompanyForContact(ctx, { email, companyName });
-    return { ok: true, ...res };
+    const { matches } = await data.findCompanyMatches(ctx, fields);
+    return { ok: true, matches };
   } catch {
-    return { ok: false, error: "Could not look up companies." };
+    return { ok: false, error: "Could not check for existing companies." };
   }
 }
 
-/** Create a company (or reuse one matching the email domain), then add the contact. */
-export async function addContactToNewCompanyAction(
-  companyName: string,
-  emailDomain: string | null,
-  fields: ContactFields,
+export async function createCompanyAction(
+  fields: NewCompanyFields,
+  ownerUserId: string,
 ): Promise<RepResult & { companyId?: string }> {
   const ctx = await getAuthContext();
   if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
-  if (!companyName.trim()) return { error: "Enter a company name." };
-  if (!fields.firstName.trim()) return { error: "Enter a first name." };
+  if (!fields.name.trim()) return { error: "Enter a company name." };
   try {
-    const { id: companyId } = await data.createCompanyForContact(ctx, { name: companyName, emailDomain });
-    await data.addContact(ctx, companyId, fields);
-    revalidatePath(`/rep/company/${companyId}`);
-    revalidatePath("/manager");
-    return { ok: true, companyId };
-  } catch {
-    return { error: "Could not create the company and contact." };
+    const { id } = await data.createCompanyByRep(ctx, fields, ownerUserId);
+    revalidatePath("/rep");
+    revalidatePath("/rep/companies");
+    return { ok: true, companyId: id };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not create the company." };
+  }
+}
+
+export async function assignCompanyAction(companyId: string, ownerUserId: string): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  try {
+    await data.assignCompanyByRep(ctx, companyId, ownerUserId);
+    revalidatePath("/rep");
+    revalidatePath("/rep/companies");
+    return { ok: true };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not assign the company." };
   }
 }
 

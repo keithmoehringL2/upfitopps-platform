@@ -2,15 +2,17 @@ import Link from "next/link";
 import { requireRep } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import { brandRampVars } from "@/lib/brand/ramp";
-import { AddContactForm } from "./add-contact-form";
+import { AddCompanyForm } from "./add-company-form";
 
-// Standalone "Add contact": the rep enters the contact, and the company is
-// resolved from the email domain (then a fuzzy name match, then create-new).
-// The contact always lands on a company — the no-orphan rule holds even though
-// the entry point isn't a company page.
-export default async function AddContactPage() {
+// Rep "Add company": enter the company (plus optional details), check it
+// against existing companies so nothing is duplicated, then open or create it
+// for the chosen owner. Contacts are added on the company record afterwards.
+export default async function AddCompanyPage() {
   const ctx = await requireRep();
-  const distributor = await data.getDistributorById(ctx.distributorId!);
+  const [distributor, reps] = await Promise.all([
+    data.getDistributorById(ctx.distributorId!),
+    data.listTeamReps(ctx),
+  ]);
 
   return (
     <div
@@ -41,8 +43,11 @@ export default async function AddContactPage() {
       </header>
 
       <div style={{ padding: "16px 20px 48px" }}>
-        <h2 style={{ margin: "0 0 16px", fontSize: 25, fontWeight: 600 }}>Add a contact</h2>
-        <AddContactForm />
+        <h2 style={{ margin: "0 0 4px", fontSize: 25, fontWeight: 600 }}>Add a company</h2>
+        <p style={{ margin: "0 0 16px", fontSize: 14, color: "var(--neutral-700)" }}>
+          We’ll check it against existing companies first. You can add its contacts once it’s open.
+        </p>
+        <AddCompanyForm me={ctx.userId} reps={reps} />
       </div>
     </div>
   );

@@ -53,9 +53,9 @@ export default async function RepCompaniesPage() {
             <i className="ph-duotone ph-caret-left" />
             <span>Queue</span>
           </Link>
-          <Link href="/rep/add-contact" className="btn btn-secondary" style={{ minHeight: 40 }}>
-            <i className="ph-duotone ph-user-plus" />
-            <span>Add contact</span>
+          <Link href="/rep/add-company" className="btn btn-secondary" style={{ minHeight: 40 }}>
+            <i className="ph-duotone ph-plus" />
+            <span>Add company</span>
           </Link>
         </div>
       </header>

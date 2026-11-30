@@ -1942,62 +1942,122 @@ export const data = {
     await db.delete(contact).where(eq(contact.id, contactId));
   },
 
-  /**
-   * Resolve which company a new contact belongs to, searching ALL companies in
-   * the rep's distributor. First by the contact email's domain (the reliable
-   * signal — reuses rootDomain + the company domain identity), then a fuzzy
-   * company-name match (reuses suggestMatches). The caller picks a match or
-   * creates a new company.
-   */
-  async resolveCompanyForContact(
+  // ── Rep "Add company" ─────────────────────────────────────────────────────
+  // A rep enters a company; we look for it among ALL the distributor's companies
+  // (website domain first, then name/phone/address look-alikes) so nobody
+  // creates a duplicate. A match can be opened, or (re)assigned to the chosen
+  // owner; otherwise a new company is created for that owner. Contacts are then
+  // added on the company record. Existing company details are never overwritten.
+
+  /** Active reps on the caller's team — for the Add company "Owner" picker. */
+  async listTeamReps(ctx: AuthContext) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    return db
+      .select({ id: user.id, name: user.name, email: user.email })
+      .from(user)
+      .where(and(eq(user.distributorId, distributorId), eq(user.role, "rep"), eq(user.status, "active")))
+      .orderBy(user.email);
+  },
+
+  /** Existing companies that look like the one being added, with their owner. */
+  async findCompanyMatches(
     ctx: AuthContext,
-    input: { email?: string; companyName?: string },
+    input: { name: string; website?: string; phone?: string; address?: string; zip?: string },
   ) {
     const distributorId = requireDistributorScope(ctx);
     const db = getDb();
     const companies = await db
-      .select({ id: company.id, name: company.name, rootDomain: company.rootDomain, city: company.city, phone: company.phone, zip: company.zip, address: company.address })
+      .select({
+        id: company.id, name: company.name, rootDomain: company.rootDomain, city: company.city,
+        phone: company.phone, zip: company.zip, address: company.address,
+        ownerUserId: company.ownerUserId, ownerName: user.name, ownerEmail: user.email,
+      })
       .from(company)
+      .leftJoin(user, eq(company.ownerUserId, user.id))
       .where(eq(company.distributorId, distributorId));
 
-    const emailDomain = rootDomain((input.email ?? "").split("@")[1] ?? null);
-    const domainHit = emailDomain ? companies.find((c) => c.rootDomain === emailDomain) : undefined;
-    const domainMatch = domainHit ? { id: domainHit.id, name: domainHit.name } : null;
+    const owner = (c: (typeof companies)[number]) =>
+      c.ownerUserId ? { id: c.ownerUserId, name: c.ownerName ?? c.ownerEmail ?? "Another rep" } : null;
 
-    let nameMatches: { id: string; name: string; city: string | null; score: number; reasons: string[] }[] = [];
-    if ((input.companyName ?? "").trim()) {
+    const domain = rootDomain(input.website ?? null);
+    const hit = domain ? companies.find((c) => c.rootDomain === domain) : undefined;
+    const matches: { id: string; name: string; city: string | null; reasons: string[]; exactDomain: boolean; owner: { id: string; name: string } | null }[] = [];
+    if (hit) matches.push({ id: hit.id, name: hit.name, city: hit.city, reasons: ["Same website"], exactDomain: true, owner: owner(hit) });
+
+    if (input.name.trim()) {
       const targets: MatchTarget[] = companies.map((c) => ({ id: c.id, name: c.name, phone: c.phone, zip: c.zip, address: c.address }));
-      nameMatches = suggestMatches({ name: input.companyName!.trim() }, targets)
-        .filter((m) => m.id !== domainMatch?.id) // don't repeat the domain hit
-        .map((m) => ({ id: m.id, name: m.name, city: companies.find((c) => c.id === m.id)?.city ?? null, score: m.score, reasons: m.reasons }));
+      for (const m of suggestMatches({ name: input.name.trim(), phone: input.phone || null, zip: input.zip || null, address: input.address || null }, targets)) {
+        if (m.id === hit?.id) continue;
+        const c = companies.find((x) => x.id === m.id)!;
+        matches.push({ id: c.id, name: c.name, city: c.city, reasons: m.reasons, exactDomain: false, owner: owner(c) });
+      }
     }
-
-    return { domainMatch, nameMatches, emailDomain };
+    return { domain, matches };
   },
 
-  /**
-   * Create a company for a rep (owned by them), or return the existing one if a
-   * company with the email domain already exists — never creates a duplicate
-   * domain. Used by the "add contact → new company" path.
-   */
-  async createCompanyForContact(ctx: AuthContext, input: { name: string; emailDomain?: string | null }) {
+  /** Throws unless `ownerUserId` is an active rep in the caller's distributor. */
+  async requireTeamRep(ctx: AuthContext, ownerUserId: string) {
     const distributorId = requireDistributorScope(ctx);
-    if (!input.name.trim()) throw new ForbiddenError("A company name is required");
     const db = getDb();
-    const rd = rootDomain(input.emailDomain ?? null);
+    const [r] = await db
+      .select({ id: user.id })
+      .from(user)
+      .where(and(eq(user.id, ownerUserId), eq(user.distributorId, distributorId), eq(user.role, "rep"), eq(user.status, "active")))
+      .limit(1);
+    if (!r) throw new ForbiddenError("Pick an active rep on your team as the owner.");
+    return distributorId;
+  },
+
+  /** Create a company added by a rep, owned by `ownerUserId`. No duplicate domains. */
+  async createCompanyByRep(
+    ctx: AuthContext,
+    fields: {
+      name: string; website?: string; phone?: string; address?: string; city?: string; state?: string; zip?: string;
+      industryPrimary?: string; industrySub?: string; totalVehicles?: number | null; truckCount?: number | null;
+      vanCount?: number | null; fleetMix?: string;
+    },
+    ownerUserId: string,
+  ) {
+    const distributorId = await this.requireTeamRep(ctx, ownerUserId);
+    const name = fields.name.trim();
+    if (!name) throw new ForbiddenError("A company name is required");
+    const db = getDb();
+    const rd = rootDomain(fields.website ?? null);
     if (rd) {
-      const [existing] = await db
-        .select({ id: company.id })
-        .from(company)
-        .where(and(eq(company.distributorId, distributorId), eq(company.rootDomain, rd)))
-        .limit(1);
-      if (existing) return { id: existing.id, created: false };
+      const [dup] = await db.select({ id: company.id }).from(company).where(and(eq(company.distributorId, distributorId), eq(company.rootDomain, rd))).limit(1);
+      if (dup) throw new ForbiddenError("A company with this website already exists.");
     }
+    const t = (v?: string) => v?.trim() || null;
     const [row] = await db
       .insert(company)
-      .values({ distributorId, name: input.name.trim(), rootDomain: rd, ownerUserId: ctx.userId })
+      .values({
+        distributorId, name, rootDomain: rd, ownerUserId,
+        website: t(fields.website), phone: t(fields.phone), address: t(fields.address), city: t(fields.city),
+        state: t(fields.state), zip: t(fields.zip), industryPrimary: t(fields.industryPrimary), industrySub: t(fields.industrySub),
+        totalVehicles: fields.totalVehicles ?? null, truckCount: fields.truckCount ?? null, vanCount: fields.vanCount ?? null,
+        fleetMix: t(fields.fleetMix),
+      })
       .returning({ id: company.id });
-    return { id: row.id, created: true };
+    await writeAudit(db, {
+      distributorId, actorUserId: ctx.userId, action: "company.created_by_rep",
+      targetType: "company", targetId: row.id, after: { name, ownerUserId },
+    });
+    return { id: row.id };
+  },
+
+  /** A rep (re)assigns an existing company in their distributor to `ownerUserId`. */
+  async assignCompanyByRep(ctx: AuthContext, companyId: string, ownerUserId: string) {
+    const distributorId = await this.requireTeamRep(ctx, ownerUserId);
+    const target = await this.getCompanyInDistributor(ctx, companyId);
+    if (!target) throw new NotFoundError("Company not found");
+    const db = getDb();
+    await db.update(company).set({ ownerUserId, updatedAt: new Date() }).where(eq(company.id, companyId));
+    await writeAudit(db, {
+      distributorId, actorUserId: ctx.userId, action: "company.reassigned_by_rep",
+      targetType: "company", targetId: companyId,
+      before: { ownerUserId: target.ownerUserId }, after: { ownerUserId },
+    });
   },
 
   // ── Opportunities (sales opportunities at a company) ────────────────────────
