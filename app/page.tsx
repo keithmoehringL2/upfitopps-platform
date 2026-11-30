@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { HubSpotForm } from "./hubspot-form";
 import s from "./home.module.css";
 
 // Apex (upfitoutreach.com): the public marketing homepage + the front door to
@@ -14,9 +15,7 @@ export const metadata: Metadata = {
   icons: { icon: "/home/logo-mark-dark.png" },
 };
 
-// OPEN ITEM (brief §5.1): replace with the real booking link (Calendly,
-// HubSpot meetings, etc.) once confirmed. Nav/hero buttons jump to #demo.
-const DEMO_URL = "mailto:services@l2-digital.com?subject=UpfitOutreach%20demo";
+// Every "Schedule a Demo" button jumps to #demo, where the HubSpot demo form lives.
 
 const FONTS =
   "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap";
@@ -662,10 +661,9 @@ export default function HomePage() {
           </h2>
           <div className={s.ctaSide}>
             <p>Keep your reps focused on the sales opportunities in front of them while building more opportunities for tomorrow.</p>
-            <a href={DEMO_URL} className={`${s.btnPrimary} ${s.btnFinal}`}>
-              Schedule a Demo
-              <Arrow />
-            </a>
+            <div className={s.formCard}>
+              <HubSpotForm portalId="7321079" formId="7d59dd13-1d08-463b-978b-730dae2e8d79" region="na1" />
+            </div>
           </div>
         </div>
         <footer className={s.footer}>

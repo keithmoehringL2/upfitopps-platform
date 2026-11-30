@@ -811,6 +811,17 @@
 .ctaSide { display: flex; flex-direction: column; gap: 24px; align-items: flex-start; }
 .ctaSide p { font-size: 19px; color: var(--mist-200); max-width: 26em; }
 .btnFinal { font-size: 18px; padding: 18px 28px; min-height: 56px; }
+/* HubSpot demo form: white card so HubSpot's default dark form text stays legible. */
+.formCard {
+  width: 100%;
+  max-width: 560px;
+  min-height: 320px;
+  background: var(--white);
+  color: var(--ink);
+  border-radius: 4px;
+  padding: clamp(20px, 3vw, 32px);
+  box-shadow: 0 30px 60px rgba(0, 20, 30, 0.35);
+}
 .footer { position: relative; border-top: 1px solid rgba(255, 255, 255, 0.14); }
 .footerInner {
   display: flex;
