@@ -152,7 +152,7 @@ export default function HomePage() {
                   <span className={s.sheetDot} />
                   <span className={s.sheetDot} />
                   <span className={s.sheetDot} />
-                  <span style={{ marginLeft: 8 }}>VIO_prospects_export.csv</span>
+                  <span style={{ marginLeft: 8 }}></span>
                 </div>
                 <div className={`${s.sheetRow} ${s.sheetHead}`}>
                   <span />
@@ -223,11 +223,6 @@ export default function HomePage() {
                   </div>
                 </div>
               </div>
-            </div>
-
-            <div aria-hidden="true" className={s.annotation}>
-              <span className={s.annotationRule} />
-              1,000 rows in. 3 calls out. Every morning.
             </div>
           </div>
         </div>
