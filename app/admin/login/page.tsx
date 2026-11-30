@@ -5,7 +5,6 @@ import { BrandMark } from "@/app/brand-mark";
 // admin.<root>/login → /admin/login). The platform-red accent is the default,
 // so no brand ramp is applied here.
 export default function AdminLoginPage() {
-  const isDev = process.env.NODE_ENV !== "production";
   return (
     <main
       style={{
@@ -28,21 +27,6 @@ export default function AdminLoginPage() {
         </p>
 
         <AdminLoginForm />
-
-        {isDev && (
-          <p
-            style={{
-              fontSize: 13,
-              color: "var(--neutral-600)",
-              marginTop: 24,
-              padding: "10px 12px",
-              background: "var(--neutral-100)",
-              borderRadius: "var(--radius-lg)",
-            }}
-          >
-            <strong>Demo login:</strong> admin@l2-digital.test · upfit1234
-          </p>
-        )}
       </div>
     </main>
   );

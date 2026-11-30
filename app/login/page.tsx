@@ -28,19 +28,6 @@ export default function LoginPage() {
         </p>
 
         <LoginForm />
-
-        <p
-          style={{
-            fontSize: 13,
-            color: "var(--neutral-600)",
-            marginTop: 24,
-            padding: "10px 12px",
-            background: "var(--neutral-100)",
-            borderRadius: "var(--radius-lg)",
-          }}
-        >
-          <strong>Demo login:</strong> manager@truckcolors.test · upfit1234
-        </p>
       </div>
     </main>
   );

@@ -4,7 +4,6 @@ import { BrandMark } from "@/app/brand-mark";
 // Manufacturer portal sign-in. Served on the reserved `portal` subdomain (proxy
 // rewrites portal.<root>/login → /portal/login).
 export default function PortalLoginPage() {
-  const isDev = process.env.NODE_ENV !== "production";
   return (
     <main
       style={{
@@ -24,24 +23,6 @@ export default function PortalLoginPage() {
         </p>
 
         <PortalLoginForm />
-
-        {isDev && (
-          <div
-            style={{
-              fontSize: 13,
-              color: "var(--neutral-600)",
-              marginTop: 24,
-              padding: "10px 12px",
-              background: "var(--neutral-100)",
-              borderRadius: "var(--radius-lg)",
-              lineHeight: 1.6,
-            }}
-          >
-            <strong>Demo accounts</strong> (password <code>upfit1234</code>):<br />
-            regional@adriansteel.test — Regional<br />
-            skim@adriansteel.test — Leadership
-          </div>
-        )}
       </div>
     </main>
   );
