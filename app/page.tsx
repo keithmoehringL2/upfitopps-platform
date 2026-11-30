@@ -252,7 +252,7 @@ export default function HomePage() {
           <div className={s.problemText}>
             <p className={s.eyebrow}>Typical sales rep priorities</p>
             <h2 id="ladder-h" className={s.h2}>Your reps aren’t avoiding prospecting.</h2>
-            <p className={s.lead}>Typical distributor reps have competiting priorities: Quotes to prepare, customers to serve, and incoming leads to handle.</p>
+            <p className={s.lead}>Typical distributor reps have competing priorities: Quotes to prepare, customers to serve, and incoming leads to handle.</p>
             <p className={s.lead}>
               They are prioritizing quick wins and active buying signals. Prospecting is time-consuming work with delayed payoffs (if any).
             </p>
@@ -282,7 +282,7 @@ export default function HomePage() {
         <section aria-label="Our position" className={`${s.container} ${s.position}`}>
           <p className={s.statement}>
             You don’t need to change your sales team’s priorities.{" "}
-            <span className={s.teal}>You need to make proactive outreach fast and easier.</span>
+            <span className={s.teal}>You need to make proactive outreach faster and easier.</span>
           </p>
         </section>
 
@@ -292,7 +292,7 @@ export default function HomePage() {
             <div className={`${s.twoCol} ${s.howHead}`}>
               <h2 id="how-h" className={s.h2Big}>Everything your team needs to proactively grow sales.</h2>
               <p className={s.lead} style={{ maxWidth: "30em" }}>
-                We find the prospects. The platform prioritized outreach. Managers see what’s working.
+                We find the prospects. The platform prioritizes outreach. Managers see what’s working.
               </p>
             </div>
 
