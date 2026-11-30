@@ -200,13 +200,12 @@ function AssignmentsTab({ m, setNote }: { m: ManufacturerDetail; setNote: (s: st
       ) : (
         <div style={{ overflowX: "auto" }}>
           <table className="table" style={{ minWidth: 720 }}>
-            <thead><tr><th>Distributor</th><th>Program</th><th>Cohort</th><th>Regional rep</th></tr></thead>
+            <thead><tr><th>Distributor</th><th>Program</th><th>Regional rep</th></tr></thead>
             <tbody>
               {m.assignments.map((a) => (
                 <tr key={a.pdId}>
                   <td style={{ fontWeight: 600 }}><Link href={`/distributors/${a.distributorId}`} style={{ color: "inherit" }}>{a.distributorName}</Link></td>
                   <td>{a.programName}</td>
-                  <td style={{ fontSize: 13, color: "var(--neutral-700)" }}>{a.cohort ?? "—"}</td>
                   <td>
                     <select className="input" aria-label={`Regional rep for ${a.distributorName}`} value={a.regionalRepUserId ?? ""} disabled={busy} onChange={(e) => setRep(a.pdId, e.target.value, a.distributorName)} style={{ minHeight: 38, minWidth: 200 }}>
                       <option value="">Unassigned</option>

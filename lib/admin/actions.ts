@@ -74,7 +74,7 @@ export interface CreateDistributorPayload {
   logoUrl?: string | null;
   manager: { name: string; email: string };
   reps: { name: string; email: string; dailyTarget: number }[];
-  programs: { programId: string; cohort?: string | null; regionalRepUserId?: string | null }[];
+  programs: { programId: string; regionalRepUserId?: string | null }[];
 }
 
 export type CreateDistributorResult =
@@ -163,7 +163,7 @@ export interface SaveAccountPayload {
   logoUrl?: string | null;
   manager: { id: string; name: string; email: string } | null;
   reps: { id?: string; name: string; email: string; dailyTarget: number; status: "active" | "paused" | "disabled" }[];
-  programs: { programId: string; cohort?: string | null; regionalRepUserId?: string | null }[];
+  programs: { programId: string; regionalRepUserId?: string | null }[];
 }
 
 /** Save the account draft (branding + users + programs). */

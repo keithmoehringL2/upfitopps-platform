@@ -78,7 +78,7 @@ export function DistributorAccount({ account }: { account: AccountData }) {
     Object.fromEntries(
       account.catalog.map((p) => {
         const a = account.assignments.find((x) => x.programId === p.id);
-        return [p.id, { on: !!a, cohort: a?.cohort ?? "Fall 2026 cohort", regionalRepUserId: a?.regionalRepUserId ?? "" }];
+        return [p.id, { on: !!a, regionalRepUserId: a?.regionalRepUserId ?? "" }];
       }),
     ),
   );
@@ -117,7 +117,7 @@ export function DistributorAccount({ account }: { account: AccountData }) {
       logoUrl: logo,
       manager: account.manager ? { id: account.manager.id, name: mgr.name, email: mgr.email } : null,
       reps: reps.map((r) => ({ id: r.id, name: r.name, email: r.email, dailyTarget: r.target, status: r.status })),
-      programs: account.catalog.filter((p) => progs[p.id]?.on).map((p) => ({ programId: p.id, cohort: progs[p.id].cohort, regionalRepUserId: progs[p.id].regionalRepUserId || null })),
+      programs: account.catalog.filter((p) => progs[p.id]?.on).map((p) => ({ programId: p.id, regionalRepUserId: progs[p.id].regionalRepUserId || null })),
     });
     setSaving(false);
     if (res.ok) { setBaseline(snapshot); setNote("Saved · logged to the audit trail."); router.refresh(); }
@@ -128,7 +128,7 @@ export function DistributorAccount({ account }: { account: AccountData }) {
     setName(d.name); setColor(d.primaryColor); setColor2(d.secondaryColor ?? "#fc4c02"); setLogo(d.logoUrl);
     setMgr({ name: account.manager?.name ?? "", email: account.manager?.email ?? "" });
     setReps(account.reps.map((r) => ({ id: r.id, name: r.name ?? "", email: r.email, target: r.dailyTarget ?? 10, status: (r.status === "disabled" ? "disabled" : r.status) as RepRow["status"] })));
-    setProgs(Object.fromEntries(account.catalog.map((p) => { const a = account.assignments.find((x) => x.programId === p.id); return [p.id, { on: !!a, cohort: a?.cohort ?? "Fall 2026 cohort", regionalRepUserId: a?.regionalRepUserId ?? "" }]; })));
+    setProgs(Object.fromEntries(account.catalog.map((p) => { const a = account.assignments.find((x) => x.programId === p.id); return [p.id, { on: !!a, regionalRepUserId: a?.regionalRepUserId ?? "" }]; })));
     setNote("");
   }
 

@@ -23,7 +23,7 @@ export interface CatalogProgram {
   manufacturerId: string;
   regionals: { id: string; name: string | null; email: string }[];
 }
-export interface ProgDraft { on: boolean; cohort: string; regionalRepUserId: string }
+export interface ProgDraft { on: boolean; regionalRepUserId: string }
 export interface RepDraft { name: string; email: string; target: number }
 
 type SlugState = "empty" | "checking" | "ok" | "bad_format" | "reserved" | "taken";
@@ -65,7 +65,7 @@ export function DistributorWizard({ catalog }: { catalog: CatalogProgram[] }) {
   const [reps, setReps] = useState<RepDraft[]>([{ name: "", email: "", target: 10 }]);
 
   const [progs, setProgs] = useState<Record<string, ProgDraft>>(() =>
-    Object.fromEntries(catalog.map((p) => [p.id, { on: false, cohort: "Fall 2026 cohort", regionalRepUserId: "" }])),
+    Object.fromEntries(catalog.map((p) => [p.id, { on: false, regionalRepUserId: "" }])),
   );
 
   const [submitting, setSubmitting] = useState(false);
@@ -125,7 +125,6 @@ export function DistributorWizard({ catalog }: { catalog: CatalogProgram[] }) {
       reps: reps.filter((r) => r.name.trim() || r.email.trim()).map((r) => ({ name: r.name, email: r.email, dailyTarget: r.target })),
       programs: catalog.filter((p) => progs[p.id]?.on).map((p) => ({
         programId: p.id,
-        cohort: progs[p.id].cohort,
         regionalRepUserId: progs[p.id].regionalRepUserId || null,
       })),
     });
@@ -379,7 +378,7 @@ export function StepPrograms({ catalog, progs, setProgs }: {
   const patch = (id: string, p: Partial<ProgDraft>) => setProgs((cur) => ({ ...cur, [id]: { ...cur[id], ...p } }));
   return (
     <div style={{ maxWidth: 620, display: "flex", flexDirection: "column", gap: 20 }}>
-      <div><h3 style={H3}>Manufacturer programs</h3><p style={HELP}>Each program links a manufacturer’s VIO cohort to this distributor and to one regional rep.</p></div>
+      <div><h3 style={H3}>Manufacturer programs</h3><p style={HELP}>Each program links a manufacturer’s VIO leads to this distributor and to one regional rep. Optional — leads from the distributor’s own sources need no program.</p></div>
       {catalog.length === 0 && <p style={HELP}>No manufacturer programs exist yet. Add a manufacturer first.</p>}
       {catalog.map((p) => {
         const d = progs[p.id];
@@ -390,8 +389,7 @@ export function StepPrograms({ catalog, progs, setProgs }: {
               {p.manufacturerName} — {p.name}
             </label>
             {d.on && (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, paddingLeft: 28 }}>
-                <div className="field"><label>Cohort name</label><input className="input" value={d.cohort} onChange={(e) => patch(p.id, { cohort: e.target.value })} style={{ minHeight: 42 }} /></div>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 320px)", gap: 12, paddingLeft: 28 }}>
                 <div className="field"><label>Regional rep</label>
                   <select className="input" value={d.regionalRepUserId} onChange={(e) => patch(p.id, { regionalRepUserId: e.target.value })} style={{ minHeight: 42 }}>
                     <option value="">Unassigned</option>
@@ -403,7 +401,7 @@ export function StepPrograms({ catalog, progs, setProgs }: {
           </div>
         );
       })}
-      <p style={HELP}>Manufacturer reports count only companies imported under that program’s source code. The distributor’s own customers are never visible to the manufacturer.</p>
+      <p style={HELP}>Manufacturer reports count only companies imported under that program’s source code. Companies imported without a code — the distributor’s own lists and customers — are never visible to the manufacturer.</p>
     </div>
   );
 }
@@ -418,7 +416,7 @@ function StepReview({ name, slug, color, color2, logoUrl, mgr, reps, catalog, pr
     ? onProgs.map((p) => {
         const d = progs[p.id];
         const rep = p.regionals.find((r) => r.id === d.regionalRepUserId);
-        return `${p.manufacturerName} — ${p.name} · ${d.cohort || "no cohort"} · ${rep ? (rep.name ?? rep.email) : "no regional rep"}`;
+        return `${p.manufacturerName} — ${p.name} · ${rep ? (rep.name ?? rep.email) : "no regional rep"}`;
       }).join("; ")
     : "None";
   const rows: [string, string][] = [

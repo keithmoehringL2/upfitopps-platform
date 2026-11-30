@@ -31,7 +31,7 @@ export default async function PortalDistributorPage({
         </div>
         <h1 style={{ margin: 0, fontSize: 32, fontWeight: 600 }}>{dd.distributorName}</h1>
         <div style={{ fontSize: 13, color: "var(--accent-700)" }}>
-          {dd.manufacturerName} VIO program{dd.cohort ? ` · ${dd.cohort}` : ""} · active {dd.weeksActive} week{dd.weeksActive === 1 ? "" : "s"}
+          {dd.manufacturerName} VIO program · active {dd.weeksActive} week{dd.weeksActive === 1 ? "" : "s"}
         </div>
       </div>
 

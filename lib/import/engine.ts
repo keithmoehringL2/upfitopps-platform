@@ -38,7 +38,9 @@ export const IMPORT_FIELDS: ImportField[] = [
   { key: "priority_score", label: "Priority score (0–5)", required: true },
   { key: "priority_note", label: "Priority explanation", required: false },
   { key: "owner_email", label: "Owner (rep email)", required: false },
-  { key: "program_code", label: "Program / source code", required: true },
+  // Optional: ties the row to a manufacturer program. Blank = the distributor's
+  // own lead (any non-manufacturer source), outside all manufacturer reporting.
+  { key: "program_code", label: "Program / source code", required: false },
   { key: "touch_interval_days", label: "Touch-base interval (days)", required: false },
 ];
 
@@ -208,8 +210,15 @@ export function runDryRun(
       if (!ownerUserId) { fail("unknown_owner", `${rec.owner_email} is not a rep here`); continue; }
     }
 
-    const sourceProgramId = ctx.programCodeToId.get(rec.program_code.trim()) ?? null;
-    if (!sourceProgramId) { fail("conflicting_program", `${rec.program_code} is not a program for this distributor`); continue; }
+    // Program code is optional. Blank → distributor-sourced (no manufacturer).
+    // A code that IS given must match one of this distributor's programs, so a
+    // typo is caught rather than silently becoming an unattributed lead.
+    const programCode = (rec.program_code ?? "").trim();
+    let sourceProgramId: string | null = null;
+    if (programCode) {
+      sourceProgramId = ctx.programCodeToId.get(programCode) ?? null;
+      if (!sourceProgramId) { fail("conflicting_program", `${programCode} is not a program for this distributor`); continue; }
+    }
 
     // Dedupe identity: the normalized website domain. A domain match updates the
     // existing company (its UUID is kept). With no domain match, look for

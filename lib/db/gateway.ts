@@ -829,7 +829,7 @@ export const data = {
       logoUrl?: string | null;
       manager: { name: string; email: string };
       reps: { name: string; email: string; dailyTarget: number }[];
-      programs: { programId: string; cohort?: string | null; regionalRepUserId?: string | null }[];
+      programs: { programId: string; regionalRepUserId?: string | null }[];
     },
   ): Promise<{ id: string; slug: string; managerId: string; managerEmail: string; repCount: number }> {
     requireAdmin(ctx);
@@ -899,7 +899,6 @@ export const data = {
             programId: p.programId,
             distributorId: dist.id,
             regionalRepUserId: p.regionalRepUserId || null,
-            cohort: p.cohort?.trim() || null,
           })),
         );
       }
@@ -1087,7 +1086,7 @@ export const data = {
       logoUrl?: string | null;
       manager: { id: string; name: string; email: string } | null;
       reps: { id?: string; name: string; email: string; dailyTarget: number; status: "active" | "paused" | "disabled" }[];
-      programs: { programId: string; cohort?: string | null; regionalRepUserId?: string | null }[];
+      programs: { programId: string; regionalRepUserId?: string | null }[];
     },
   ) {
     requireAdmin(ctx);
@@ -1138,10 +1137,10 @@ export const data = {
         for (const p of payload.programs) {
           await tx
             .insert(programDistributor)
-            .values({ programId: p.programId, distributorId: id, regionalRepUserId: p.regionalRepUserId || null, cohort: p.cohort?.trim() || null })
+            .values({ programId: p.programId, distributorId: id, regionalRepUserId: p.regionalRepUserId || null })
             .onConflictDoUpdate({
               target: [programDistributor.programId, programDistributor.distributorId],
-              set: { regionalRepUserId: p.regionalRepUserId || null, cohort: p.cohort?.trim() || null },
+              set: { regionalRepUserId: p.regionalRepUserId || null },
             });
         }
       } else {
