@@ -13,7 +13,7 @@ export default async function RepQueuePage({
   searchParams: Promise<{ panel?: string }>;
 }) {
   const ctx = await requireRep();
-  const [queue, progress, distributor, user, followUps, doneIds, board, openOpportunities] = await Promise.all([
+  const [queue, progress, distributor, user, followUps, doneIds, board, openOpportunities, messages] = await Promise.all([
     data.listRepQueue(ctx),
     data.getRepDayProgress(ctx),
     data.getDistributorById(ctx.distributorId!),
@@ -22,6 +22,7 @@ export default async function RepQueuePage({
     data.listCompaniesWorkedToday(ctx),
     data.getLeaderboard(ctx, "week"),
     data.listOpenOpportunities(ctx),
+    data.listActiveMessages(ctx),
   ]);
 
   const { panel } = await searchParams;
@@ -80,6 +81,7 @@ export default async function RepQueuePage({
       followUpsUpcoming={followUpsUpcoming}
       customersDue={customersDue}
       openOpportunities={openOpportunities}
+      messages={messages}
       leaderboardEnabled={board !== null}
       initialBoard={board}
       zipApiKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}

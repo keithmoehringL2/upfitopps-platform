@@ -404,6 +404,47 @@ export const opportunity = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Manager → rep messages (F-3). A manager broadcasts talking points / a campaign
+// to the whole team; reps see active messages as a dismissible bubble. Time-bound
+// via start/end dates; `active` is a manual end switch. Dismissals are per-rep.
+// ---------------------------------------------------------------------------
+export const managerMessage = pgTable(
+  "manager_message",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    distributorId: uuid("distributor_id")
+      .notNull()
+      .references(() => distributor.id),
+    createdByUserId: uuid("created_by_user_id").references(() => user.id),
+    title: text("title"),
+    body: text("body").notNull(),
+    startDate: date("start_date"), // null ⇒ shows immediately
+    endDate: date("end_date"), // null ⇒ until ended
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("manager_message_distributor_active_idx").on(t.distributorId, t.active)],
+);
+
+export const managerMessageDismissal = pgTable(
+  "manager_message_dismissal",
+  {
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => managerMessage.id),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("message_dismissal_uq").on(t.messageId, t.userId),
+    index("message_dismissal_user_idx").on(t.userId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
 // Program ↔ distributor assignment (manufacturer scoping)
 // ---------------------------------------------------------------------------
 export const programDistributor = pgTable(

@@ -12,6 +12,7 @@ import { OpportunitiesList, type OpenOpportunityRow } from "./opportunities-list
 import { ZipSearch } from "./zip-search";
 import { LeadersPanel, type Board } from "./leaders-panel";
 import { CategoryPanel, type PanelCounter } from "./category-panel";
+import { MessageBubbles, type ActiveMessage } from "./message-bubbles";
 import { BrandMark } from "@/app/brand-mark";
 
 export type PanelKey = "followups" | "prospects" | "opportunities" | "customers" | "zip" | "leaders";
@@ -39,6 +40,7 @@ interface Props {
   followUpsUpcoming: Reminder[];
   customersDue: CustomerRow[];
   openOpportunities: OpenOpportunityRow[];
+  messages: ActiveMessage[];
   leaderboardEnabled: boolean;
   initialBoard: Board;
   zipApiKey?: string;
@@ -49,7 +51,7 @@ export function RepHome(props: Props) {
   const {
     distributorName, logoUrl, primaryColor, secondaryColor, userEmail, dateLine, repName,
     progress, queue, doneIds, firstOpenId,
-    followUpsDue, followUpsUpcoming, customersDue, openOpportunities,
+    followUpsDue, followUpsUpcoming, customersDue, openOpportunities, messages,
     leaderboardEnabled, initialBoard, zipApiKey, initialPanel,
   } = props;
 
@@ -137,6 +139,7 @@ export function RepHome(props: Props) {
       </header>
 
       <div style={{ flex: 1, padding: "24px 20px 128px", display: "flex", flexDirection: "column", gap: 16 }}>
+        <MessageBubbles messages={messages} />
         <p style={{ margin: "0 0 8px", fontSize: 28, lineHeight: 1.3 }}>
           Contact outreach queue for <span style={{ fontWeight: 600 }}>{repName}</span> for{" "}
           <span style={{ fontWeight: 600 }}>{dateLine}</span>

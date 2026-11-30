@@ -139,6 +139,18 @@ export async function getLeaderboardAction(
 
 type RepResult = { ok?: true; error?: string };
 
+export async function dismissMessageAction(messageId: string): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  try {
+    await data.dismissMessage(ctx, messageId);
+    revalidatePath("/rep");
+    return { ok: true };
+  } catch {
+    return { error: "Could not dismiss the message." };
+  }
+}
+
 export async function saveCompanyNotesAction(companyId: string, notes: string): Promise<RepResult> {
   const ctx = await getAuthContext();
   if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };

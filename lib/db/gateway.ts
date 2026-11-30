@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, notExists, notInArray, or, sql } from "drizzle-orm";
 import { getDb } from "./client";
 import {
   auditLog,
@@ -10,6 +10,8 @@ import {
   importChange,
   interaction,
   opportunity,
+  managerMessage,
+  managerMessageDismissal,
   manufacturer,
   manufacturerProgram,
   programDistributor,
@@ -988,6 +990,11 @@ export const data = {
       await tx.delete(contact).where(eq(contact.distributorId, id));
       // 3c. opportunity → references company + distributor + user
       await tx.delete(opportunity).where(eq(opportunity.distributorId, id));
+      // 3d. manager messages (+ their dismissals) → reference distributor + user
+      await tx.delete(managerMessageDismissal).where(
+        inArray(managerMessageDismissal.messageId, tx.select({ id: managerMessage.id }).from(managerMessage).where(eq(managerMessage.distributorId, id))),
+      );
+      await tx.delete(managerMessage).where(eq(managerMessage.distributorId, id));
       // 4. company → references distributor + user + program
       await tx.delete(company).where(eq(company.distributorId, id));
       // 5. program_distributor → the distributor's program participation
@@ -2094,6 +2101,126 @@ export const data = {
       .innerJoin(company, eq(opportunity.companyId, company.id))
       .where(where)
       .orderBy(desc(opportunity.createdAt));
+  },
+
+  // ── Manager → rep messages (F-3) ────────────────────────────────────────────
+
+  /** Active messages for the signed-in rep: live window, not yet dismissed. */
+  async listActiveMessages(ctx: AuthContext) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    const today = todayISO();
+    return db
+      .select({ id: managerMessage.id, title: managerMessage.title, body: managerMessage.body, createdAt: managerMessage.createdAt })
+      .from(managerMessage)
+      .where(
+        and(
+          eq(managerMessage.distributorId, distributorId),
+          eq(managerMessage.active, true),
+          or(isNull(managerMessage.startDate), lte(managerMessage.startDate, today)),
+          or(isNull(managerMessage.endDate), gte(managerMessage.endDate, today)),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(managerMessageDismissal)
+              .where(and(eq(managerMessageDismissal.messageId, managerMessage.id), eq(managerMessageDismissal.userId, ctx.userId))),
+          ),
+        ),
+      )
+      .orderBy(desc(managerMessage.createdAt));
+  },
+
+  /** A rep dismisses a message (idempotent). Must be in their distributor. */
+  async dismissMessage(ctx: AuthContext, messageId: string) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    const [m] = await db
+      .select({ id: managerMessage.id })
+      .from(managerMessage)
+      .where(and(eq(managerMessage.id, messageId), eq(managerMessage.distributorId, distributorId)))
+      .limit(1);
+    if (!m) throw new NotFoundError("Message not found");
+    await db.insert(managerMessageDismissal).values({ messageId, userId: ctx.userId }).onConflictDoNothing();
+  },
+
+  /** All of the manager's messages with a dismissal count, plus team size. */
+  async listManagerMessages(ctx: AuthContext) {
+    const distributorId = requireManager(ctx);
+    const db = getDb();
+    const [messages, [teamRow]] = await Promise.all([
+      db
+        .select({
+          id: managerMessage.id,
+          title: managerMessage.title,
+          body: managerMessage.body,
+          startDate: managerMessage.startDate,
+          endDate: managerMessage.endDate,
+          active: managerMessage.active,
+          createdAt: managerMessage.createdAt,
+          dismissals: sql<number>`(select count(*)::int from ${managerMessageDismissal} d where d.message_id = ${managerMessage.id})`,
+        })
+        .from(managerMessage)
+        .where(eq(managerMessage.distributorId, distributorId))
+        .orderBy(desc(managerMessage.createdAt)),
+      db
+        .select({ reps: sql<number>`count(*)::int` })
+        .from(user)
+        .where(and(eq(user.distributorId, distributorId), eq(user.role, "rep"), eq(user.status, "active"))),
+    ]);
+    return { messages, repCount: teamRow?.reps ?? 0 };
+  },
+
+  async createMessage(ctx: AuthContext, input: { title?: string; body: string; startDate?: string | null; endDate?: string | null }) {
+    const distributorId = requireManager(ctx);
+    if (!input.body.trim()) throw new ForbiddenError("A message is required");
+    const db = getDb();
+    const [row] = await db
+      .insert(managerMessage)
+      .values({
+        distributorId,
+        createdByUserId: ctx.userId,
+        title: input.title?.trim() || null,
+        body: input.body.trim(),
+        startDate: input.startDate || null,
+        endDate: input.endDate || null,
+      })
+      .returning({ id: managerMessage.id });
+    return { id: row.id };
+  },
+
+  async getManagerMessageInScope(ctx: AuthContext, id: string) {
+    const distributorId = requireManager(ctx);
+    const db = getDb();
+    const [row] = await db.select().from(managerMessage).where(and(eq(managerMessage.id, id), eq(managerMessage.distributorId, distributorId))).limit(1);
+    return row ?? null;
+  },
+
+  async updateMessage(ctx: AuthContext, id: string, input: { title?: string; body?: string; startDate?: string | null; endDate?: string | null }) {
+    const existing = await this.getManagerMessageInScope(ctx, id);
+    if (!existing) throw new NotFoundError("Message not found");
+    if (input.body !== undefined && !input.body.trim()) throw new ForbiddenError("A message is required");
+    const set: Partial<typeof managerMessage.$inferInsert> = { updatedAt: new Date() };
+    if (input.title !== undefined) set.title = input.title.trim() || null;
+    if (input.body !== undefined) set.body = input.body.trim();
+    if (input.startDate !== undefined) set.startDate = input.startDate || null;
+    if (input.endDate !== undefined) set.endDate = input.endDate || null;
+    const db = getDb();
+    await db.update(managerMessage).set(set).where(eq(managerMessage.id, id));
+  },
+
+  async setMessageActive(ctx: AuthContext, id: string, active: boolean) {
+    const existing = await this.getManagerMessageInScope(ctx, id);
+    if (!existing) throw new NotFoundError("Message not found");
+    const db = getDb();
+    await db.update(managerMessage).set({ active, updatedAt: new Date() }).where(eq(managerMessage.id, id));
+  },
+
+  async deleteMessage(ctx: AuthContext, id: string) {
+    const existing = await this.getManagerMessageInScope(ctx, id);
+    if (!existing) throw new NotFoundError("Message not found");
+    const db = getDb();
+    await db.delete(managerMessageDismissal).where(eq(managerMessageDismissal.messageId, id));
+    await db.delete(managerMessage).where(eq(managerMessage.id, id));
   },
 
   /**

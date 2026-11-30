@@ -96,3 +96,61 @@ export async function saveSettingsAction(payload: SavePayload): Promise<SaveResu
     return { ok: false, error: "Could not save settings." };
   }
 }
+
+// ───────────────────────── Manager → rep messages (F-3) ──────────────────
+
+export type MessageInput = { title?: string; body: string; startDate?: string | null; endDate?: string | null };
+
+export async function createMessageAction(input: MessageInput): Promise<Result & { id?: string }> {
+  const ctx = await managerCtx();
+  if (!ctx) return { error: "Managers only." };
+  if (!input.body.trim()) return { error: "Enter a message." };
+  try {
+    const { id } = await data.createMessage(ctx, input);
+    revalidatePath("/manager/messages");
+    revalidatePath("/rep");
+    return { ok: true, id };
+  } catch {
+    return { error: "Could not post the message." };
+  }
+}
+
+export async function updateMessageAction(id: string, input: MessageInput): Promise<Result> {
+  const ctx = await managerCtx();
+  if (!ctx) return { error: "Managers only." };
+  if (input.body !== undefined && !input.body.trim()) return { error: "Enter a message." };
+  try {
+    await data.updateMessage(ctx, id, input);
+    revalidatePath("/manager/messages");
+    revalidatePath("/rep");
+    return { ok: true };
+  } catch {
+    return { error: "Could not save the message." };
+  }
+}
+
+export async function setMessageActiveAction(id: string, active: boolean): Promise<Result> {
+  const ctx = await managerCtx();
+  if (!ctx) return { error: "Managers only." };
+  try {
+    await data.setMessageActive(ctx, id, active);
+    revalidatePath("/manager/messages");
+    revalidatePath("/rep");
+    return { ok: true };
+  } catch {
+    return { error: "Could not update the message." };
+  }
+}
+
+export async function deleteMessageAction(id: string): Promise<Result> {
+  const ctx = await managerCtx();
+  if (!ctx) return { error: "Managers only." };
+  try {
+    await data.deleteMessage(ctx, id);
+    revalidatePath("/manager/messages");
+    revalidatePath("/rep");
+    return { ok: true };
+  } catch {
+    return { error: "Could not delete the message." };
+  }
+}

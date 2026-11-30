@@ -6,6 +6,7 @@ import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { LogOutcomeForm } from "./log-form";
 import { CompanyNotes, ContactsSection, OpportunitiesSection } from "./detail-extras";
+import { MessageBubbles } from "../../message-bubbles";
 
 export default async function RepCompanyPage({
   params,
@@ -18,12 +19,13 @@ export default async function RepCompanyPage({
   const company = await data.getCompanyInScope(ctx, id);
   if (!company) notFound();
 
-  const [interactions, queue, distributor, contacts, opps] = await Promise.all([
+  const [interactions, queue, distributor, contacts, opps, messages] = await Promise.all([
     data.listInteractions(ctx, id),
     data.listRepQueue(ctx),
     data.getDistributorById(ctx.distributorId!),
     data.listContacts(ctx, id),
     data.listOpportunities(ctx, id, { limit: 3, offset: 0 }),
+    data.listActiveMessages(ctx),
   ]);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -83,6 +85,9 @@ export default async function RepCompanyPage({
           </Link>
           {position && <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>{position}</span>}
         </div>
+
+        {/* Manager messages (F-3) */}
+        <MessageBubbles messages={messages} />
 
         {/* Identity */}
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: -16 }}>

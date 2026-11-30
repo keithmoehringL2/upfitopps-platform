@@ -19,13 +19,14 @@ export function ManagerShell({
   secondaryColor?: string | null;
   logoUrl?: string | null;
   userEmail?: string;
-  active: "overview" | "companies" | "settings";
+  active: "overview" | "companies" | "messages" | "settings";
   children: React.ReactNode;
 }) {
   // Settings lives in the account menu, not the nav bar.
   const tabs = [
     { key: "overview", label: "Overview", href: "/manager" },
     { key: "companies", label: "Companies", href: "/manager/companies" },
+    { key: "messages", label: "Messages", href: "/manager/messages" },
   ] as const;
 
   return (
