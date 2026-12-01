@@ -124,12 +124,11 @@ export default function HomePage() {
             </p>
             <h1 className={s.h1}>
               <span>More conversations.</span>
-              <span>More opportunities.</span>
-              <span className={s.h1Accent}>Less prospecting work.</span>
+              <span>More quotes.</span>
+              <span className={s.h1Accent}>Less prospect research.</span>
             </h1>
             <p className={s.heroSub}>
-              We find and prioritize the prospects, make it easy for your sales team to stay in touch, and give managers
-              visibility into the outreach that drives future business.
+              We find the fleet prospects in your market and give your sales team a simple, daily system for reaching out, following up and staying in front of customers.
             </p>
             <div className={s.ctaRow}>
               <a href="#demo" className={s.btnPrimary}>
@@ -245,7 +244,7 @@ export default function HomePage() {
         <section aria-labelledby="ladder-h" className={`${s.container} ${s.problem}`}>
           <div className={s.problemText}>
             <p className={s.eyebrow}>Typical sales rep priorities</p>
-            <h2 id="ladder-h" className={s.h2}>Your reps aren’t avoiding prospecting.</h2>
+            <h2 id="ladder-h" className={s.h2}>Your reps don’t avoid prospecting.</h2>
             <p className={s.lead}>Typical distributor reps have competing priorities: Quotes to prepare, customers to serve, and incoming leads to handle.</p>
             <p className={s.lead}>
               They are prioritizing quick wins and active buying signals. Prospecting is time-consuming work with delayed payoffs (if any).
@@ -286,7 +285,7 @@ export default function HomePage() {
             <div className={`${s.twoCol} ${s.howHead}`}>
               <h2 id="how-h" className={s.h2Big}>Everything your team needs to proactively grow sales.</h2>
               <p className={s.lead} style={{ maxWidth: "30em" }}>
-                We find the prospects. The platform prioritizes outreach. Managers see what’s working.
+                We find the prospects. The platform prioritizes outreach. Managers see what’s working. All without apps to download or complicated software to learn.
               </p>
             </div>
 
