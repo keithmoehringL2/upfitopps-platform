@@ -667,7 +667,7 @@ export default function HomePage() {
 
         {/* ============ PRICING ============ */}
         <section id="pricing" aria-labelledby="price-h" className={`${s.container} ${s.sectionPad}`}>
-          <h2 id="price-h" className={s.h2Price}>Not another software no one will use. We do the heavy lifting. Your team makes the calls.</h2>
+          <h2 id="price-h" className={s.h2Price}>Not another tool no one will use. We do the heavy lifting. Your team makes the calls.</h2>
 
           <div className={s.plans}>
             <div className={`${s.plan} ${s.planOutline}`}>
