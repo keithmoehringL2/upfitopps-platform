@@ -245,11 +245,9 @@ export default function HomePage() {
           <div className={s.problemText}>
             <p className={s.eyebrow}>Typical sales rep priorities</p>
             <h2 id="ladder-h" className={s.h2}>Your reps don’t avoid prospecting.</h2>
-            <p className={s.lead}>Typical distributor reps have competing priorities: Quotes to prepare, customers to serve, and incoming leads to handle.</p>
-            <p className={s.lead}>
-              They are prioritizing quick wins and active buying signals. Prospecting is time-consuming work with delayed payoffs (if any).
-            </p>
-            <p className={s.lead}>But, growing your market requires cold lead prospecting.</p>
+            <p className={s.lead}>Your sales reps have competing priorities: quotes to prepare, customers to serve and incoming leads to handle.</p>
+						<p className={s.lead}>Naturally, immediate sales opportunities take priority. Researching new prospects, tracking down contact information and figuring out who to call often get pushed to another day.</p>
+            <p className={s.lead}>But, growing your market requires consistent proactive outreach.</p>
           </div>
 
           <ol aria-label="Where a rep's day goes, in order" className={s.ladder}>
