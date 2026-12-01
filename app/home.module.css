@@ -237,6 +237,14 @@
   flex-direction: column;
 }
 .h1Accent { color: var(--orange); }
+/* Once the visual drops below the text (content too narrow for 680 + 48 + 400),
+   stack explicitly and size the headline to the text column's width so its
+   longest line ("Less prospect research.", ~9em) spans edge to edge. */
+.heroText { container-type: inline-size; }
+@media (max-width: 1253px) {
+  .heroText { flex-basis: 100%; }
+  .h1 { font-size: 11cqi; }
+}
 .heroSub { font-size: clamp(18px, 1.5vw, 21px); line-height: 1.5; color: var(--mist-200); max-width: 32em; }
 .ctaRow { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
 
