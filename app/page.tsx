@@ -460,78 +460,6 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* ============ PROSPECT MAP (in-person visits) ============ */}
-        <section id="map" aria-labelledby="map-h" className={s.paper}>
-          <div className={`${s.container} ${s.sectionPad} ${s.twoCol} ${s.mapSection}`}>
-            <div className={s.mapText}>
-              <p className={s.eyebrow}>Prospect map</p>
-              <h2 id="map-h" className={s.h2Big}>Make every sales visit count.</h2>
-              <p className={s.lead}>
-                Headed to a delivery, a customer site or a part of town you don’t get to often? Search the ZIP code and see every prospect in that area on a map.
-              </p>
-              <p className={s.lead}>
-                Reps can plan a run of stops that makes sense and drop in on the best-fit fleets while they’re already nearby.
-              </p>
-              <ul className={s.mapPoints}>
-                <li><strong>Search any ZIP.</strong> Every prospect in it, highest priority first.</li>
-                <li><strong>See them on a map.</strong> Group nearby stops into one efficient trip.</li>
-                <li><strong>Tap for directions.</strong> Turn-by-turn driving directions open right on the rep’s phone.</li>
-              </ul>
-              <p className={`${s.lead} ${s.tagline}`}>Fewer wasted miles. More face-to-face conversations.</p>
-            </div>
-
-            <div className={`${s.card} ${s.mapCard}`} aria-label="Sample prospect map for one ZIP code">
-              <div className={s.cardHead}>
-                <span className={s.monoLabel}>PROSPECT MAP · SAMPLE</span>
-              </div>
-              <div aria-hidden="true" className={s.zipBar}>
-                <span className={s.zipInput}>43215</span>
-                <span className={s.zipBtn}>Search</span>
-              </div>
-              <span aria-hidden="true" className={s.zipCount}>6 prospects in 43215</span>
-              <svg aria-hidden="true" viewBox="0 0 400 240" className={s.mapSvg}>
-                <rect width="400" height="240" fill="#eaf2f3" />
-                <path d="M-10 182 C 80 160, 150 210, 240 186 S 360 150, 410 168" fill="none" stroke="#a9d4d8" strokeWidth="14" />
-                <rect x="250" y="24" width="74" height="52" rx="4" fill="#d6ecee" />
-                <g stroke="#ffffff" strokeLinecap="round">
-                  <path d="M0 60 H400 M0 120 H400 M60 0 V240 M150 0 V240 M240 0 V240 M340 0 V240" strokeWidth="9" />
-                  <path d="M0 30 L400 230" strokeWidth="12" />
-                  <path d="M0 90 H400 M105 0 V240 M195 0 V240 M290 0 V240" strokeWidth="4" />
-                </g>
-                <rect x="28" y="16" width="344" height="208" rx="6" fill="none" stroke="#008e97" strokeWidth="1.5" strokeDasharray="5 5" />
-                <path d="M86 196 L150 150 L240 104 L290 52" fill="none" stroke="#003a50" strokeWidth="2.5" strokeDasharray="6 5" strokeLinecap="round" />
-                {[[110, 60], [330, 140], [200, 200]].map(([x, y]) => (
-                  <circle key={`${x}-${y}`} cx={x} cy={y} r="6" fill="#008e97" stroke="#fff" strokeWidth="2" />
-                ))}
-                <circle cx="86" cy="196" r="9" fill="#003a50" opacity="0.18" />
-                <circle cx="86" cy="196" r="5" fill="#003a50" stroke="#fff" strokeWidth="2" />
-                {([[150, 150, "1"], [240, 104, "2"], [290, 52, "3"]] as const).map(([x, y, n]) => (
-                  <g key={n}>
-                    <circle cx={x} cy={y} r="13" fill="#fc4c02" stroke="#fff" strokeWidth="2.5" />
-                    <text x={x} y={y + 4.5} textAnchor="middle" fontSize="13" fontWeight="700" fill="#0b1418" fontFamily="var(--font-mono)">{n}</text>
-                  </g>
-                ))}
-              </svg>
-              <ol aria-hidden="true" className={s.stops}>
-                {[
-                  ["Northgate HVAC Services", "22 vans · Ford Transit"],
-                  ["Hartwell Plumbing & Heating", "14 vans · Ram ProMaster"],
-                  ["Ridgeline Electric Co.", "8 vans · Ford E-Transit"],
-                ].map(([name, meta], i) => (
-                  <li key={name} className={s.stop}>
-                    <span className={s.stopRank}>{i + 1}</span>
-                    <span className={s.stopBody}>
-                      <span className={s.stopName}>{name}</span>
-                      <span className={s.stopMeta}>{meta}</span>
-                    </span>
-                    <span className={s.stopDir}>Directions</span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          </div>
-        </section>
-
         {/* ============ STAY IN FRONT (cadence) ============ */}
         <section aria-labelledby="cad-h" className={s.ruled}>
           <div className={`${s.container} ${s.sectionPad}`}>
@@ -611,7 +539,7 @@ export default function HomePage() {
                 <h2 id="vis-h" className={s.h2Vis}>Know who’s proactively growing your business.</h2>
               </div>
               <p className={`${s.lead} ${s.visLead}`}>
-                Your sales team is already busy. But activity alone doesn’t tell you whether they’re building tomorrow’s business. UpfitOutreach gives owners and managers visibility into proactive outreach.
+								UpfitOutreach gives owners and managers visibility into who is doing the proactive outreach to prospects and customers that will build tomorrow's business.
               </p>
             </div>
 
