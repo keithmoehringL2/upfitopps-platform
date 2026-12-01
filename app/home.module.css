@@ -512,6 +512,29 @@
 .facts dd { margin: 2px 0 0; font-weight: 600; }
 .cardFoot { font-family: var(--font-mono); font-size: 11px; color: var(--slate-500); border-top: 1px solid #e3eaeb; padding-top: 12px; }
 
+/* ---------- Prospect map ---------- */
+.mapSection { align-items: center; }
+.mapText { display: flex; flex-direction: column; gap: 18px; }
+.mapText .h2Big { margin-bottom: 6px !important; }
+.mapPoints { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.mapPoints li { position: relative; padding-left: 22px; color: var(--slate-700); }
+.mapPoints li::before { content: ""; position: absolute; left: 0; top: 0.55em; width: 10px; height: 10px; border-radius: 50%; background: var(--orange); }
+.mapPoints strong { color: var(--ink); }
+.mapCard { gap: 12px; }
+.zipBar { display: flex; gap: 8px; }
+.zipInput { flex: 1; border: 1px solid var(--line-strong); border-radius: 4px; padding: 9px 12px; font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.08em; }
+.zipBtn { background: var(--teal-dark); color: var(--white); border-radius: 4px; padding: 9px 16px; font-weight: 700; font-size: 14px; }
+.zipCount { font-size: 13px; font-weight: 600; color: var(--slate-700); }
+.mapSvg { display: block; width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--line); }
+.stops { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.stop { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #e3eaeb; }
+.stop:last-child { border-bottom: 0; padding-bottom: 0; }
+.stopRank { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--orange); color: var(--ink); display: grid; place-items: center; font-family: var(--font-mono); font-weight: 700; font-size: 13px; }
+.stopBody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.stopName { font-weight: 700; font-size: 15px; line-height: 1.25; }
+.stopMeta { font-size: 13px; color: var(--slate-500); }
+.stopDir { flex: none; font-size: 13px; font-weight: 700; color: var(--teal-text-strong); border: 1px solid var(--mist-300); border-radius: 999px; padding: 4px 10px; }
+
 .email { padding: clamp(20px, 3vw, 28px); gap: 14px; }
 .emailMeta { font-family: var(--font-mono); font-size: 12px; color: var(--slate-500); display: flex; flex-direction: column; gap: 2px; }
 .emailSubject { color: var(--ink); font-weight: 600; }
