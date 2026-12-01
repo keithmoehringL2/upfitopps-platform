@@ -283,7 +283,8 @@ export default function HomePage() {
             <div className={`${s.twoCol} ${s.howHead}`}>
               <h2 id="how-h" className={s.h2Big}>Everything your team needs to proactively grow sales.</h2>
               <p className={s.lead} style={{ maxWidth: "30em" }}>
-                We find the prospects. The platform prioritizes outreach. Managers see what’s working.<br />All without apps to download or complicated software to learn.
+                We find the prospects. The platform prioritizes outreach. Managers see what’s working.<br /><br />
+								All without apps to download or complicated software to learn.
               </p>
             </div>
 
