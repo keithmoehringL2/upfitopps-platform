@@ -761,6 +761,7 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     clusters, review_pairs = matching.cluster_records(recs, abbrev, generic)
     review_idx = {i for pair in review_pairs for i in pair[:2]}
+    sr_to_company: dict[int, str] = {}  # recs index → company id (for M1 company_ids)
 
     made = 0
     with conn.transaction():
@@ -820,23 +821,26 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 ),
             ).fetchone()["id"]
 
-            for m in members:
+            for ci in cluster:
                 conn.execute(
                     "INSERT INTO prep_company_links (company_id, source_record_id) VALUES (%s,%s)",
-                    (company_id, m["_row"]["id"]),
+                    (company_id, recs[ci]["_row"]["id"]),
                 )
                 conn.execute(
                     "UPDATE prep_contacts SET company_id=%s WHERE source_record_id=%s",
-                    (company_id, m["_row"]["id"]),
+                    (company_id, recs[ci]["_row"]["id"]),
                 )
+                sr_to_company[ci] = str(company_id)
             _dedup_company_contacts(conn, company_id)
             made += 1
 
         for (i, j, sc) in review_pairs:
+            company_ids = sorted({cid for cid in (sr_to_company.get(i), sr_to_company.get(j)) if cid})
             conn.execute(
-                "INSERT INTO prep_review_items (run_id, distributor_id, queue, payload) VALUES (%s,%s,'M1',%s)",
+                "INSERT INTO prep_review_items (run_id, distributor_id, queue, company_ids, payload) "
+                "VALUES (%s,%s,'M1',%s,%s)",
                 (
-                    run_id, distributor_id,
+                    run_id, distributor_id, json.dumps(company_ids),
                     json.dumps({
                         "source_record_ids": [str(recs[i]["_row"]["id"]), str(recs[j]["_row"]["id"])],
                         "names": [recs[i]["_row"]["name"], recs[j]["_row"]["name"]],
