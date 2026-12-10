@@ -70,6 +70,7 @@ export const prepSourceFiles = pgTable(
     kind: prepSourceFileKindEnum("kind").notNull(),
     storagePath: text("storage_path"),
     filename: text("filename"),
+    headers: jsonb("headers"), // ordered column headers as uploaded (string[])
     rowCount: integer("row_count"),
     mappingTemplateId: uuid("mapping_template_id"),
     createdAt: now(),
