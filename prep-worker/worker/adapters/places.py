@@ -13,10 +13,21 @@ class StubPlaces:
     """Deterministic, offline. Returns one synthetic place per query so the
     search/discovery flow (LS-*) is runnable without network or an API key."""
 
+    @staticmethod
+    def _slug(query: str) -> str:
+        word = ""
+        for ch in query.strip().lower():
+            if ch.isalnum():
+                word += ch
+            elif word:
+                break
+        return word or "stub"
+
     def search_text(
         self, query: str, lat: Optional[float] = None, lng: Optional[float] = None, radius_m: Optional[int] = None
     ) -> list[PlaceResult]:
         pid = "stub_" + hashlib.sha1(query.encode()).hexdigest()[:16]
+        slug = self._slug(query)
         return [
             PlaceResult(
                 place_id=pid,
@@ -25,7 +36,9 @@ class StubPlaces:
                 lat=lat if lat is not None else 41.4993,
                 lng=lng if lng is not None else -81.6944,
                 types=("establishment",),
+                website=f"https://{slug}.com",
                 business_status="OPERATIONAL",
+                review_count=5,
                 raw={"adapter": "stub"},
             )
         ]
@@ -39,6 +52,7 @@ class StubPlaces:
             lng=-81.6944,
             types=("establishment",),
             business_status="OPERATIONAL",
+            review_count=5,
             raw={"adapter": "stub"},
         )
 
@@ -51,7 +65,8 @@ class GooglePlaces:
     _DETAILS_URL = "https://places.googleapis.com/v1/places/"
     _FIELDS = (
         "places.id,places.displayName,places.formattedAddress,places.location,"
-        "places.types,places.websiteUri,places.nationalPhoneNumber,places.businessStatus"
+        "places.types,places.websiteUri,places.nationalPhoneNumber,places.businessStatus,"
+        "places.userRatingCount"
     )
 
     def __init__(self) -> None:
@@ -77,6 +92,7 @@ class GooglePlaces:
             website=p.get("websiteUri", ""),
             phone=p.get("nationalPhoneNumber", ""),
             business_status=p.get("businessStatus", ""),
+            review_count=p.get("userRatingCount", 0) or 0,
             raw=p,
         )
 

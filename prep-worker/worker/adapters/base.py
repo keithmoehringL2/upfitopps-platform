@@ -63,6 +63,7 @@ class PlaceResult:
     website: str = ""
     phone: str = ""
     business_status: str = ""
+    review_count: int = 0
     raw: dict[str, Any] = field(default_factory=dict)
 
 

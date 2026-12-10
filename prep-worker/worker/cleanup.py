@@ -203,6 +203,17 @@ def is_free_mail(email_or_domain: Optional[str], free_mail_domains: set[str]) ->
     return d in free_mail_domains
 
 
+# ── website discovery (SH-4) ─────────────────────────────────────────────────
+def pick_website(candidates: list[Optional[str]]) -> Optional[str]:
+    """First candidate URL that yields a real (non-social/directory) root domain.
+    Caller supplies candidates in SH-4 priority order: source URL → contact email
+    domains (free-mail skipped) → Google listing → name+city search."""
+    for c in candidates:
+        if c and root_domain(c):
+            return c
+    return None
+
+
 # ── address check outcome (SH-3) ─────────────────────────────────────────────
 def classify_address(matched: bool, deliverable: bool) -> str:
     """Raw address-check outcome for a source record. The company-level

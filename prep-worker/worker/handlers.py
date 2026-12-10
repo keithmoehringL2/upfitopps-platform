@@ -10,7 +10,7 @@ from typing import Any
 import psycopg
 
 from . import cleanup
-from .adapters import get_address_checker
+from .adapters import get_address_checker, get_places
 from .adapters.base import AddressQuery
 from .stages import register
 
@@ -139,3 +139,105 @@ def address_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     log.info("address_check run=%s processed=%s matched=%s", run_id, processed, matched)
     return processed
+
+
+def _places_search_best(places, name: str, phone: str, city: str, state: str):
+    """SH-8 query order: name + phone, then name + city/state. Never address alone."""
+    if phone:
+        hits = places.search_text(f"{name} {phone}")
+        if hits:
+            return hits[0]
+    parts = [p for p in (name, city, state) if p]
+    if len(parts) >= 2:  # need at least name + city; name alone is too broad
+        hits = places.search_text(", ".join(parts))
+        if hits:
+            return hits[0]
+    return None
+
+
+@register("places_lookup")
+def places_lookup(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """SH-8: for each source record without a Place ID, look it up (name+phone,
+    then name+city) and attach place_id, coords, phone, website (if blank) and
+    review count. Records that already carry a Place ID (e.g. local-search rows)
+    are left alone. Returns the number matched to a place."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    places = get_places()
+
+    rows = conn.execute(
+        "SELECT id, name, phone, city, state, place_id FROM prep_source_records WHERE run_id=%s",
+        (run_id,),
+    ).fetchall()
+
+    found = 0
+    with conn.transaction():
+        for r in rows:
+            if r["place_id"]:
+                continue
+            name = (r["name"] or "").strip()
+            if not name:
+                continue
+            res = _places_search_best(
+                places, name, (r["phone"] or "").strip(), (r["city"] or "").strip(), (r["state"] or "").strip()
+            )
+            if res is None:
+                continue
+            conn.execute(
+                "UPDATE prep_source_records SET place_id=%s, lat=COALESCE(lat, %s), lng=COALESCE(lng, %s), "
+                "phone=COALESCE(NULLIF(phone, ''), %s), website=COALESCE(NULLIF(website, ''), %s), "
+                "review_count=%s WHERE id=%s",
+                (
+                    res.place_id,
+                    res.lat,
+                    res.lng,
+                    cleanup.normalize_phone(res.phone),
+                    res.website or None,
+                    res.review_count,
+                    r["id"],
+                ),
+            )
+            found += 1
+
+    log.info("places_lookup run=%s found=%s", run_id, found)
+    return found
+
+
+@register("website_discovery")
+def website_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """SH-4: choose a candidate website and set root_domain. Priority: the
+    record's own URL → (contact email domains, applied at assembly once contacts
+    exist) → Google listing → one name+city search. Verification/status is SH-6
+    (Piece 14). Returns how many records got a usable website."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    places = get_places()
+
+    rows = conn.execute(
+        "SELECT id, name, city, state, website FROM prep_source_records WHERE run_id=%s",
+        (run_id,),
+    ).fetchall()
+
+    set_count = 0
+    with conn.transaction():
+        for r in rows:
+            candidates: list = [r["website"]]
+            chosen = cleanup.pick_website(candidates)
+            if chosen is None:
+                name = (r["name"] or "").strip()
+                if name:
+                    parts = [p for p in (name, (r["city"] or "").strip(), (r["state"] or "").strip()) if p]
+                    if len(parts) >= 2:
+                        for h in places.search_text(", ".join(parts)):
+                            if h.website:
+                                candidates.append(h.website)
+                        chosen = cleanup.pick_website(candidates)
+            if chosen:
+                conn.execute(
+                    "UPDATE prep_source_records SET website=%s, root_domain=%s WHERE id=%s",
+                    (chosen, cleanup.root_domain(chosen), r["id"]),
+                )
+                set_count += 1
+
+    log.info("website_discovery run=%s set=%s", run_id, set_count)
+    return set_count

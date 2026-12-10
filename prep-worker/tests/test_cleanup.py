@@ -73,6 +73,12 @@ check("industry case-insensitive", c.map_industry("plumbing hvac", inds, sic), "
 check("industry via sic", c.map_industry("Plumbing Heating & Air Conditioning", inds, sic), "Plumbing HVAC")
 check("industry unmapped", c.map_industry("Underwater Basket Weaving", inds, sic), None)
 
+# website discovery pick
+check("pick first real", c.pick_website(["https://facebook.com/x", "https://acme.com"]), "https://acme.com")
+check("pick skips all social", c.pick_website(["https://facebook.com/x", "yelp.com/biz/x"]), None)
+check("pick source url first", c.pick_website(["https://acme.com", "https://other.com"]), "https://acme.com")
+check("pick empty", c.pick_website([None, ""]), None)
+
 # address check outcome
 check("addr valid", c.classify_address(True, True), "valid")
 check("addr undeliverable", c.classify_address(True, False), "undeliverable")
