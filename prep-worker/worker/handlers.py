@@ -5,16 +5,17 @@ __main__ imports it so the worker knows them. Piece 11 adds `clean_up` (SH-2).
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, crawl
-from .adapters import get_address_checker, get_places, get_website_fetcher, get_website_renderer
-from .adapters.base import AddressQuery
+from . import cleanup, crawl, namecheck
+from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
+from .adapters.base import AddressQuery, AiRequest
 from .stages import register
 
 log = logging.getLogger("worker.handlers")
@@ -293,7 +294,8 @@ def _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer) -> int
             fr = home if url == base else _fetch_maybe_render(fetcher, renderer, url)
             if not fr.ok:
                 continue
-            text = crawl.extract_text(fr.text)
+            # Store raw HTML — SH-7 reads metadata (title/og/schema/h1), SH-9 reads
+            # extracted text. A blob backend can replace this via storage_path.
             page_type = crawl.classify_page_type(url, "", keyword_map)
             content_hash = hashlib.sha1(fr.text.encode("utf-8", "ignore")).hexdigest()
             conn.execute(
@@ -301,7 +303,7 @@ def _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer) -> int
                 "VALUES (%s, %s, %s, now(), %s, %s, %s) "
                 "ON CONFLICT (url) DO UPDATE SET page_type=EXCLUDED.page_type, fetched_at=now(), "
                 "content_hash=EXCLUDED.content_hash, content=EXCLUDED.content, rendered=EXCLUDED.rendered",
-                (domain, url, page_type, content_hash, text, fr.rendered),
+                (domain, url, page_type, content_hash, fr.text, fr.rendered),
             )
             written += 1
     return written
@@ -380,7 +382,7 @@ def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 )
                 statused += 1
                 continue
-            text = " ".join((p["content"] or "") for p in pages)
+            text = crawl.extract_text(" ".join((p["content"] or "") for p in pages))
             name_ok = _provisional_name_match(r["name"] or "", text)
             signal = crawl.phone_on_page(text, r["phone"]) or crawl.address_on_page(text, r["street"], r["zip5"])
             conn.execute(
@@ -391,3 +393,153 @@ def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     log.info("website_crawl run=%s domains_crawled=%s statused=%s", run_id, crawled, statused)
     return statused
+
+
+_NAME_CHECK_SYSTEM = "You verify whether a website belongs to a specific business. Answer only with JSON."
+
+
+def _load_abbrev(conn: psycopg.Connection, settings_version_id: Any) -> dict[str, str]:
+    m: dict[str, str] = {}
+    if settings_version_id is not None:
+        for row in conn.execute(
+            "SELECT word, expansion FROM prep_name_words WHERE settings_version_id=%s", (settings_version_id,)
+        ).fetchall():
+            w = (row["word"] or "").strip().lower()
+            e = (row["expansion"] or "").strip().lower()
+            if w and e:
+                m[w] = e.split()[0]  # first word of the expansion is the standard token
+    return m
+
+
+def _name_check_prompt(name: str, site_names: list[str], page_text: str) -> str:
+    return (
+        f"Company: {name}.\n"
+        f"Names found on the website: {', '.join(site_names) or '(none)'}\n"
+        f"Website text (truncated):\n{page_text[:4000]}\n\n"
+        'Return ONLY JSON: {"same_business":"yes|no|unsure","relationship":'
+        '"same_business|parent_company|division|different_business",'
+        '"name":"the name the business uses","evidence":"<=25 words from the site","evidence_url":""}'
+    )
+
+
+def _parse_json(text: str) -> Optional[dict]:
+    try:
+        return json.loads(text)
+    except Exception:
+        m = re.search(r"\{.*\}", text or "", re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except Exception:
+                return None
+    return None
+
+
+@register("name_check")
+def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """SH-7: compare each record's name to the names on its (cached) website and
+    act on the band. pass → website_status verified/name_only; fail → rejected;
+    0.60–0.89 (or a distinctive match without a site signal) → one AI call per
+    domain (cached), mapped yes→pass / no→fail / parent·division·unsure→M4 review.
+    A match with no phone/address on the site always goes to review. Recomputes
+    website_status, replacing the crawl's provisional value. Returns records
+    assessed."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute("SELECT settings_version_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    sv = run["settings_version_id"] if run else None
+    abbrev = _load_abbrev(conn, sv)
+    generic = namecheck.DEFAULT_GENERIC_WORDS
+    ai = get_ai()
+    ai_cache: dict[str, Optional[dict]] = {}
+
+    rows = conn.execute(
+        "SELECT id, distributor_id, name, root_domain, phone, street, zip5 FROM prep_source_records "
+        "WHERE run_id=%s AND root_domain IS NOT NULL AND root_domain <> ''",
+        (run_id,),
+    ).fetchall()
+
+    assessed = 0
+    with conn.transaction():
+        for r in rows:
+            rd = r["root_domain"]
+            pages = conn.execute("SELECT content FROM prep_web_pages WHERE root_domain=%s", (rd,)).fetchall()
+            if not pages:
+                continue  # no crawl — website_crawl already set 'none'
+            html = " ".join((p["content"] or "") for p in pages)
+            site_names = namecheck.extract_site_names(html)
+            text = crawl.extract_text(html)
+            signal = crawl.phone_on_page(text, r["phone"]) or crawl.address_on_page(text, r["street"], r["zip5"])
+            score, dmatch, _matched = namecheck.best_name_match(r["name"] or "", site_names, abbrev, generic)
+            band = namecheck.name_band(score, dmatch, signal)
+
+            if band == "pass":
+                outcome = "pass"
+            elif band == "fail":
+                outcome = "fail"
+            else:  # ai band — one call per domain, cached; stub → unsure → review
+                if rd not in ai_cache:
+                    ai_res = ai.complete(
+                        AiRequest(
+                            purpose="name_check",
+                            prompt=_name_check_prompt(r["name"] or "", site_names, text),
+                            system=_NAME_CHECK_SYSTEM,
+                            max_tokens=400,
+                        )
+                    )
+                    ai_cache[rd] = _parse_json(ai_res.text)
+                    conn.execute(
+                        "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) VALUES (%s,%s,%s,%s,%s)",
+                        (
+                            run_id,
+                            "name_check",
+                            ai_res.model,
+                            (ai_res.input_tokens + ai_res.output_tokens),
+                            json.dumps({"domain": rd, "parsed": ai_cache[rd]}),
+                        ),
+                    )
+                res = ai_cache[rd] or {}
+                same, rel = res.get("same_business"), res.get("relationship")
+                if same == "yes" and rel in ("same_business", None):
+                    outcome = "pass"
+                elif same == "no":
+                    outcome = "fail"
+                else:
+                    outcome = "review"
+
+            # A name match with no phone/address on the site always goes to review.
+            if outcome == "pass" and not signal:
+                outcome = "review"
+
+            if outcome == "pass":
+                status = "verified"  # signal guaranteed true here
+            elif outcome == "fail":
+                status = "rejected"
+            else:  # review
+                status = "name_only" if (dmatch or score >= 0.6) else "rejected"
+
+            conn.execute(
+                "UPDATE prep_source_records SET website_status=%s WHERE id=%s", (status, r["id"])
+            )
+            if outcome == "review":
+                conn.execute(
+                    "INSERT INTO prep_review_items (run_id, distributor_id, queue, payload) VALUES (%s,%s,'M4',%s)",
+                    (
+                        run_id,
+                        r["distributor_id"],
+                        json.dumps(
+                            {
+                                "source_record_id": str(r["id"]),
+                                "record_name": r["name"],
+                                "site_names": site_names,
+                                "score": round(score, 3),
+                                "has_signal": signal,
+                                "reason": "name_check",
+                            }
+                        ),
+                    ),
+                )
+            assessed += 1
+
+    log.info("name_check run=%s assessed=%s", run_id, assessed)
+    return assessed
