@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "upfitoutreach-prep-worker"
+version = "0.1.0"
+description = "UpfitOutreach data prep pipeline worker (claims stage jobs from the prep database)"
+requires-python = ">=3.12"
+dependencies = [
+  "psycopg[binary]>=3.2",
+  # Used by later pieces for JS-heavy site rendering (SH-5/6). Installed in the
+  # image now so the crawl stage has a browser when it lands.
+  "playwright>=1.49",
+]
+
+[project.optional-dependencies]
+dev = [
+  "ruff>=0.8",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["worker"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
