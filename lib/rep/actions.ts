@@ -231,7 +231,7 @@ export async function removeContactAction(contactId: string, companyId: string):
 
 export type NewCompanyFields = {
   name: string; website?: string; phone?: string; address?: string; city?: string; state?: string; zip?: string;
-  industryPrimary?: string; industrySub?: string; totalVehicles?: number | null; truckCount?: number | null;
+  industryPrimary?: string; totalVehicles?: number | null; truckCount?: number | null;
   vanCount?: number | null; fleetMix?: string;
 };
 export type CompanyMatch = Awaited<ReturnType<typeof data.findCompanyMatches>>["matches"][number];

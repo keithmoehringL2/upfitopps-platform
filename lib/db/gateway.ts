@@ -22,10 +22,12 @@ import { RESERVED_SUBDOMAINS } from "../tenancy/reserved-slugs";
 import { parseCsv } from "../import/csv";
 import {
   runDryRun,
+  runContactsDryRun,
   type DryRunContext,
   type ExistingCompany,
   type MappedRecord,
   type ImportDecisions,
+  type ContactRecord,
 } from "../import/engine";
 import { suggestMatches, type MatchTarget } from "../match/suggest";
 import { rootDomain } from "../util/domain";
@@ -125,7 +127,7 @@ async function buildImportContext(distributorId: string): Promise<DryRunContext>
     // All companies — the domain map keys the exact-dedupe; every row (domain or
     // not) is also a candidate for fuzzy look-alike matching on websiteless rows.
     db
-      .select({ id: company.id, domain: company.rootDomain, name: company.name, address: company.address, phone: company.phone, zip: company.zip, ownerUserId: company.ownerUserId, hasDm: hasDecisionMakerSql, followUpDate: company.followUpDate })
+      .select({ id: company.id, domain: company.rootDomain, name: company.name, address: company.address, city: company.city, phone: company.phone, zip: company.zip, ownerUserId: company.ownerUserId, hasDm: hasDecisionMakerSql, followUpDate: company.followUpDate })
       .from(company)
       .where(eq(company.distributorId, distributorId)),
     db
@@ -139,21 +141,14 @@ async function buildImportContext(distributorId: string): Promise<DryRunContext>
       .where(and(eq(programDistributor.distributorId, distributorId), isNotNull(manufacturerProgram.code))),
   ]);
 
-  const existingByDomain = new Map<string, ExistingCompany>();
+  const existingCompanies: ExistingCompany[] = [];
   const existingForMatch: MatchTarget[] = [];
   for (const c of existing) {
     existingForMatch.push({ id: c.id, name: c.name, phone: c.phone, zip: c.zip, address: c.address });
-    if (c.domain) {
-      // On the off chance the data already holds two rows for one domain (the
-      // index is non-unique for now), keep the first — the commit still updates a
-      // single company id.
-      if (!existingByDomain.has(c.domain)) {
-        existingByDomain.set(c.domain, { id: c.id, name: c.name, address: c.address, ownerUserId: c.ownerUserId, hasDm: c.hasDm, hasFollowUp: c.followUpDate != null });
-      }
-    }
+    existingCompanies.push({ id: c.id, name: c.name, address: c.address, city: c.city, domain: c.domain, ownerUserId: c.ownerUserId, hasDm: c.hasDm, hasFollowUp: c.followUpDate != null });
   }
   return {
-    existingByDomain,
+    existing: existingCompanies,
     existingForMatch,
     repEmailToId: new Map(reps.map((r) => [r.email.toLowerCase(), r.id])),
     programCodeToId: new Map(progs.filter((p) => p.code).map((p) => [p.code as string, p.id])),
@@ -163,13 +158,13 @@ async function buildImportContext(distributorId: string): Promise<DryRunContext>
 /** The company columns an import writes (and a rollback restores). */
 function descriptiveFields(f: {
   name: string; address: string | null; city: string | null; state: string | null; zip: string | null;
-  phone: string | null; website: string | null; industryPrimary: string | null; industrySub: string | null;
+  phone: string | null; website: string | null; industryPrimary: string | null;
   totalVehicles: number | null; truckCount: number | null; vanCount: number | null; fleetMix: unknown;
   priorityScore: string | null; priorityExplanation: string | null; touchIntervalDays: number | null;
 }) {
   return {
     name: f.name, address: f.address, city: f.city, state: f.state, zip: f.zip,
-    phone: f.phone, website: f.website, industryPrimary: f.industryPrimary, industrySub: f.industrySub,
+    phone: f.phone, website: f.website, industryPrimary: f.industryPrimary,
     totalVehicles: f.totalVehicles, truckCount: f.truckCount, vanCount: f.vanCount, fleetMix: f.fleetMix,
     priorityScore: f.priorityScore, priorityExplanation: f.priorityExplanation, touchIntervalDays: f.touchIntervalDays,
   };
@@ -1160,12 +1155,18 @@ export const data = {
 
   // ───────────────────────── L2 Admin: CSV import ──────────────────────────
 
-  /** Dry-run: validate a mapped CSV against the distributor's current data. */
-  async previewImport(ctx: AuthContext, distributorId: string, csvText: string, columnMap: Record<string, string>) {
+  /** Dry-run: validate a mapped CSV (and optional contacts CSV) against the distributor's current data. */
+  async previewImport(
+    ctx: AuthContext,
+    distributorId: string,
+    csvText: string,
+    columnMap: Record<string, string>,
+    contactsInput?: { csvText: string; columnMap: Record<string, string> },
+  ) {
     requireAdmin(ctx);
     const dctx = await buildImportContext(distributorId);
     const dry = runDryRun(parseCsv(csvText), columnMap, dctx);
-    // Rows needing human review (domainless look-alikes), with their incoming
+    // Rows needing human review (streetless look-alikes), with their incoming
     // details and suggested existing companies, so the wizard can render them.
     const reviews = dry.records
       .filter((r) => r.status === "review")
@@ -1178,7 +1179,32 @@ export const data = {
         address: r.fields.address,
         suggestions: r.suggestions,
       }));
-    return { counts: dry.counts, errors: dry.errors, protectedCounts: dry.protectedCounts, reviews };
+
+    // Optional contacts file: validate + check each row links to a company in
+    // this import (by company_ref) or an existing company (by company_id).
+    let contacts: { rows: number; willAttach: number; errors: typeof cErrors } | undefined;
+    const cErrors: ReturnType<typeof runContactsDryRun>["errors"] = [];
+    if (contactsInput) {
+      const cdry = runContactsDryRun(parseCsv(contactsInput.csvText), contactsInput.columnMap);
+      cErrors.push(...cdry.errors);
+      const refSet = new Set(dry.records.map((r) => r.companyRef).filter(Boolean) as string[]);
+      const idSet = new Set(dctx.existing.map((e) => e.id));
+      let willAttach = 0;
+      for (const c of cdry.records) {
+        const linked = (!!c.companyId && idSet.has(c.companyId)) || (!!c.companyRef && refSet.has(c.companyRef));
+        if (linked) { willAttach++; continue; }
+        cErrors.push({
+          row: c.row,
+          label: [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || "",
+          code: "contact_unlinked",
+          issue: "No company to link to",
+          detail: c.companyRef ? `company_ref "${c.companyRef}" isn't in the companies file` : "no matching company",
+        });
+      }
+      contacts = { rows: cdry.counts.rows, willAttach, errors: cErrors };
+    }
+
+    return { counts: dry.counts, errors: dry.errors, protectedCounts: dry.protectedCounts, reviews, renamed: dry.existingRenames.length, contacts };
   },
 
   /**
@@ -1198,11 +1224,30 @@ export const data = {
     overrides: { owner?: boolean },
     filename: string,
     decisions: ImportDecisions = {},
+    contactsInput?: { csvText: string; columnMap: Record<string, string> },
   ) {
     requireAdmin(ctx);
     const db = getDb();
     const dctx = await buildImportContext(distributorId);
     const dry = runDryRun(parseCsv(csvText), columnMap, dctx);
+    const cdry = contactsInput ? runContactsDryRun(parseCsv(contactsInput.csvText), contactsInput.columnMap) : null;
+
+    // Provenance / hints that don't map to a contact column go into notes.
+    const contactNotes = (c: ContactRecord): string | null => {
+      const parts: string[] = [];
+      if (c.isSuggestedDecisionMaker) parts.push("Suggested decision-maker");
+      if (c.roleCategory) parts.push(`Role: ${c.roleCategory}`);
+      if (c.currentStatus) parts.push(`Status: ${c.currentStatus}`);
+      if (c.source) parts.push(`Source: ${c.source}`);
+      if (c.evidenceUrl) parts.push(`Evidence: ${c.evidenceUrl}`);
+      return parts.length ? parts.join(" · ") : null;
+    };
+    // Dedupe key for re-import: same email (case-insensitive), else same name.
+    const contactKey = (email: string | null, first: string, last: string | null): string => {
+      const e = (email ?? "").trim().toLowerCase();
+      if (e) return `e:${e}`;
+      return `n:${[first, last].map((x) => (x ?? "").trim().toLowerCase()).join(" ")}`;
+    };
 
     // Resolve each row to a concrete operation. Domain matches update; clean
     // rows insert; review rows follow the admin's decision (default: create).
@@ -1238,6 +1283,9 @@ export const data = {
     let created = 0;
     let updated = 0;
     let skipped = dry.errors.length;
+    let contactCreated = 0;
+    let contactUpdated = 0;
+    let contactSkipped = 0;
 
     const batchId = await db.transaction(async (tx) => {
       const [batch] = await tx
@@ -1246,6 +1294,7 @@ export const data = {
         .returning({ id: importBatch.id });
 
       const changeRows: (typeof importChange.$inferInsert)[] = [];
+      const refToId = new Map<string, string>(); // company_ref → resolved company id, for contacts
       for (const op of ops) {
         if (op.kind === "skip") { skipped++; continue; }
 
@@ -1257,7 +1306,8 @@ export const data = {
             .insert(company)
             .values({ distributorId, rootDomain: rec.rootDomain, ...descriptiveFields(rec.fields), ownerUserId: rec.ownerUserId, sourceProgramId: rec.sourceProgramId })
             .returning({ id: company.id });
-          changeRows.push({ importBatchId: batch.id, companyId: ins.id, wasInsert: true, before: null });
+          changeRows.push({ importBatchId: batch.id, companyId: ins.id, contactId: null, wasInsert: true, before: null });
+          if (rec.companyRef) refToId.set(rec.companyRef, ins.id);
           created++;
           continue;
         }
@@ -1270,12 +1320,74 @@ export const data = {
         if (merge && rec.rootDomain) set.rootDomain = rec.rootDomain; // fill domain if the match had one
         if (overrides.owner) set.ownerUserId = rec.ownerUserId;
         await tx.update(company).set(set).where(eq(company.id, ex.id));
-        changeRows.push({ importBatchId: batch.id, companyId: ex.id, wasInsert: false, before: before as never });
+        changeRows.push({ importBatchId: batch.id, companyId: ex.id, contactId: null, wasInsert: false, before: before as never });
+        if (rec.companyRef) refToId.set(rec.companyRef, ex.id);
         updated++;
       }
+
+      // Collision renames for existing companies not otherwise updated by a row:
+      // append city so no bare name sits beside a city-specific one. Recorded for
+      // rollback (restores the prior name).
+      const updatedIds = new Set(ops.flatMap((o) => (o.kind === "update" ? [o.targetId] : [])));
+      for (const ren of dry.existingRenames) {
+        if (updatedIds.has(ren.companyId)) continue;
+        await tx.update(company).set({ name: ren.newName, updatedAt: new Date() }).where(and(eq(company.distributorId, distributorId), eq(company.id, ren.companyId)));
+        changeRows.push({ importBatchId: batch.id, companyId: ren.companyId, contactId: null, wasInsert: false, before: { name: ren.beforeName } as never });
+        updated++;
+      }
+
+      // ── Contacts: attach to their company, with re-import protection ───────
+      // Import-origin contacts carry createdByUserId = null; a rep-entered contact
+      // (createdByUserId set) is never modified. Match by email, else by name.
+      if (cdry) {
+        contactSkipped += cdry.errors.length; // bad rows (missing name / unlinked)
+        const existingIdSet = new Set(dctx.existing.map((e) => e.id));
+        const resolved = cdry.records.map((c) => {
+          const target = c.companyId && existingIdSet.has(c.companyId)
+            ? c.companyId
+            : c.companyRef ? refToId.get(c.companyRef) ?? null : null;
+          return { c, target };
+        });
+        const targets = [...new Set(resolved.map((r) => r.target).filter(Boolean) as string[])];
+        const siblingsByCompany = new Map<string, { id: string; firstName: string; lastName: string | null; email: string | null; createdByUserId: string | null }[]>();
+        if (targets.length > 0) {
+          const rows = await tx
+            .select({ id: contact.id, companyId: contact.companyId, firstName: contact.firstName, lastName: contact.lastName, email: contact.email, createdByUserId: contact.createdByUserId })
+            .from(contact)
+            .where(and(eq(contact.distributorId, distributorId), inArray(contact.companyId, targets)));
+          for (const row of rows) {
+            const arr = siblingsByCompany.get(row.companyId) ?? [];
+            arr.push(row);
+            siblingsByCompany.set(row.companyId, arr);
+          }
+        }
+        for (const { c, target } of resolved) {
+          if (!target) { contactSkipped++; continue; } // ref/id didn't resolve to a company
+          const key = contactKey(c.email, c.firstName, c.lastName);
+          const sibs = siblingsByCompany.get(target) ?? [];
+          const match = sibs.find((s) => contactKey(s.email, s.firstName, s.lastName) === key);
+          if (match) {
+            if (match.createdByUserId != null) { contactSkipped++; continue; } // protect rep-entered
+            const before = { firstName: match.firstName, lastName: match.lastName, email: match.email };
+            await tx.update(contact).set({ firstName: c.firstName, lastName: c.lastName, email: c.email, phone: c.phone, title: c.title, isDecisionMaker: false, notes: contactNotes(c), updatedAt: new Date() }).where(eq(contact.id, match.id));
+            changeRows.push({ importBatchId: batch.id, companyId: target, contactId: match.id, wasInsert: false, before: before as never });
+            contactUpdated++;
+          } else {
+            const [ins] = await tx
+              .insert(contact)
+              .values({ distributorId, companyId: target, firstName: c.firstName, lastName: c.lastName, email: c.email, phone: c.phone, title: c.title, isDecisionMaker: false, notes: contactNotes(c), createdByUserId: null })
+              .returning({ id: contact.id });
+            changeRows.push({ importBatchId: batch.id, companyId: target, contactId: ins.id, wasInsert: true, before: null });
+            sibs.push({ id: ins.id, firstName: c.firstName, lastName: c.lastName, email: c.email, createdByUserId: null });
+            siblingsByCompany.set(target, sibs);
+            contactCreated++;
+          }
+        }
+      }
+
       if (changeRows.length > 0) await tx.insert(importChange).values(changeRows);
 
-      const finalCounts = { rows: dry.counts.rows, created, updated, skipped };
+      const finalCounts = { rows: dry.counts.rows, created, updated, skipped, contactCreated, contactUpdated, contactSkipped };
       await writeAudit(tx as unknown as ReturnType<typeof getDb>, {
         distributorId,
         actorUserId: ctx.userId,
@@ -1287,7 +1399,7 @@ export const data = {
       return batch.id;
     });
 
-    return { batchId, counts: { rows: dry.counts.rows, created, updated, skipped } };
+    return { batchId, counts: { rows: dry.counts.rows, created, updated, skipped, contactCreated, contactUpdated, contactSkipped } };
   },
 
   /** Reverse a committed import: delete created companies, restore updated ones. */
@@ -1299,10 +1411,22 @@ export const data = {
     if (batch.status !== "committed") throw new ForbiddenError("This import was already rolled back");
     const changes = await db.select().from(importChange).where(eq(importChange.importBatchId, batchId));
 
+    // Contact changes first: a company insert can't be deleted while an imported
+    // contact still references it (FK), so undo contacts before companies.
+    const contactChanges = changes.filter((ch) => ch.contactId != null);
+    const companyChanges = changes.filter((ch) => ch.contactId == null);
+
     await db.transaction(async (tx) => {
-      // Remove change rows first so inserted companies can be deleted (FK).
+      // Remove change rows first so inserted rows can be deleted (FK).
       await tx.delete(importChange).where(eq(importChange.importBatchId, batchId));
-      for (const ch of changes) {
+      for (const ch of contactChanges) {
+        if (ch.wasInsert) {
+          await tx.delete(contact).where(eq(contact.id, ch.contactId!));
+        } else if (ch.before) {
+          await tx.update(contact).set({ ...(ch.before as Record<string, unknown>), updatedAt: new Date() }).where(eq(contact.id, ch.contactId!));
+        }
+      }
+      for (const ch of companyChanges) {
         if (ch.wasInsert) {
           await tx.delete(company).where(eq(company.id, ch.companyId));
         } else if (ch.before) {
@@ -1386,7 +1510,7 @@ export const data = {
         and(
           eq(company.distributorId, distributorId),
           eq(company.ownerUserId, ctx.userId),
-          eq(company.lifecycleState, "cold"), // opportunities/customers leave the cold queue
+          eq(company.lifecycleState, "prospect"), // opportunities/customers leave the prospect queue
           isNull(company.suppressed),
           // Companies with a follow-up date belong to the Follow-up Queue, not
           // the Prospects queue.
@@ -2014,7 +2138,7 @@ export const data = {
     ctx: AuthContext,
     fields: {
       name: string; website?: string; phone?: string; address?: string; city?: string; state?: string; zip?: string;
-      industryPrimary?: string; industrySub?: string; totalVehicles?: number | null; truckCount?: number | null;
+      industryPrimary?: string; totalVehicles?: number | null; truckCount?: number | null;
       vanCount?: number | null; fleetMix?: string;
     },
     ownerUserId: string,
@@ -2034,7 +2158,7 @@ export const data = {
       .values({
         distributorId, name, rootDomain: rd, ownerUserId,
         website: t(fields.website), phone: t(fields.phone), address: t(fields.address), city: t(fields.city),
-        state: t(fields.state), zip: t(fields.zip), industryPrimary: t(fields.industryPrimary), industrySub: t(fields.industrySub),
+        state: t(fields.state), zip: t(fields.zip), industryPrimary: t(fields.industryPrimary),
         totalVehicles: fields.totalVehicles ?? null, truckCount: fields.truckCount ?? null, vanCount: fields.vanCount ?? null,
         fleetMix: t(fields.fleetMix),
       })
@@ -2184,7 +2308,7 @@ export const data = {
       return;
     } else {
       // No open/won: all lost, or the last opp was deleted. Back to Prospects.
-      patch.lifecycleState = "cold";
+      patch.lifecycleState = "prospect";
       const closes = opps.map((o) => o.closeDate).filter((d): d is string => !!d).sort();
       if (closes.length > 0) {
         const settings = mergeSettings(co.settings);
@@ -2430,7 +2554,7 @@ export const data = {
         and(
           eq(company.distributorId, distributorId),
           eq(company.zip, zip),
-          eq(company.lifecycleState, "cold"),
+          eq(company.lifecycleState, "prospect"),
           isNull(company.suppressed),
         ),
       )

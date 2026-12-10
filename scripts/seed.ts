@@ -320,7 +320,6 @@ async function main() {
         website: sql`excluded.website`,
         rootDomain: sql`excluded.root_domain`,
         industryPrimary: sql`excluded.industry_primary`,
-        industrySub: sql`excluded.industry_sub`,
         description: sql`excluded.description`,
         totalVehicles: sql`excluded.total_vehicles`,
         truckCount: sql`excluded.truck_count`,
