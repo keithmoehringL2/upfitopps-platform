@@ -14,4 +14,9 @@ from .config import require_database_url
 
 
 def connect() -> psycopg.Connection:
-    return psycopg.connect(require_database_url(), autocommit=False, row_factory=dict_row)
+    # autocommit=True: each bare statement commits on its own, and explicit
+    # `with conn.transaction():` blocks (job claims, the clean-up batch) are real
+    # transactions that commit on exit. With autocommit=False a bare SELECT would
+    # open a transaction and later `with conn.transaction()` writes would become
+    # uncommitted savepoints that roll back when the connection closes.
+    return psycopg.connect(require_database_url(), autocommit=True, row_factory=dict_row)

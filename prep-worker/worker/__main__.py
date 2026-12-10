@@ -14,7 +14,7 @@ from typing import Any
 
 import psycopg
 
-from . import config, jobs, stages
+from . import config, handlers, jobs, stages  # noqa: F401 (handlers registers stage handlers)
 from .db import connect
 
 log = logging.getLogger("worker")
