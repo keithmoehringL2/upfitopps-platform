@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, contacts, crawl, namecheck
+from . import cleanup, contacts, crawl, matching, namecheck, priority
 from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
 from .adapters.ai import STRONG_AI_MODEL
 from .adapters.base import AddressQuery, AiRequest
@@ -659,3 +659,191 @@ def extract_contacts(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     log.info("extract_contacts run=%s people=%s decision_makers=%s", run_id, stored, decision_makers)
     return stored
+
+
+_COMPANY_FIELDS = ("name", "street", "unit", "city", "state", "zip5", "phone", "website",
+                   "root_domain", "place_id", "lat", "lng", "industry", "status", "owner_id",
+                   "source_program_id", "total_vehicles", "truck_count", "van_count")
+
+
+def _load_shared_identifiers(conn: psycopg.Connection, distributor_id: Any) -> tuple[set, set]:
+    domains, phones = set(), set()
+    for row in conn.execute(
+        "SELECT kind, value FROM prep_shared_identifiers WHERE distributor_id=%s OR distributor_id IS NULL",
+        (distributor_id,),
+    ).fetchall():
+        (domains if row["kind"] == "domain" else phones).add((row["value"] or "").strip().lower())
+    return domains, phones
+
+
+def _pick_primary(members: list[dict]) -> dict:
+    def rank(m):
+        r = m["_row"]
+        return (1 if r["place_id"] else 0, 1 if r["website_status"] == "verified" else 0, r["review_count"] or 0)
+    return max(members, key=rank)
+
+
+def _distinct_contact_count(conn: psycopg.Connection, source_record_ids: list) -> int:
+    if not source_record_ids:
+        return 0
+    rows = conn.execute(
+        "SELECT first_name, last_name, email FROM prep_contacts WHERE source_record_id = ANY(%s)",
+        (source_record_ids,),
+    ).fetchall()
+    return len(contacts.merge_people([dict(r) for r in rows]))
+
+
+def _website_fresh_mobile(conn: psycopg.Connection, root_domain: Optional[str], run_year: int) -> bool:
+    if not root_domain:
+        return False
+    pages = conn.execute("SELECT content FROM prep_web_pages WHERE root_domain=%s", (root_domain,)).fetchall()
+    if not pages:
+        return False
+    html = " ".join((p["content"] or "") for p in pages)
+    newest = contacts.newest_copyright_year(crawl.extract_text(html))
+    mobile = "viewport" in html.lower()
+    return bool(newest and newest >= run_year - 1 and mobile)
+
+
+def _dedup_company_contacts(conn: psycopg.Connection, company_id: Any) -> None:
+    """Collapse duplicate people on a merged company (email, then first+last),
+    keeping a suggested decision-maker over a non-suggested twin."""
+    rows = conn.execute(
+        "SELECT id, first_name, last_name, email, is_suggested_decision_maker "
+        "FROM prep_contacts WHERE company_id=%s ORDER BY is_suggested_decision_maker DESC, id",
+        (company_id,),
+    ).fetchall()
+    seen: dict = {}
+    for r in rows:
+        email = (r["email"] or "").strip().lower()
+        key = ("e", email) if email else ("n", (r["first_name"] or "").lower(), (r["last_name"] or "").lower())
+        if key in seen:
+            conn.execute("DELETE FROM prep_contacts WHERE id=%s", (r["id"],))
+        else:
+            seen[key] = r["id"]
+
+
+@register("assemble_companies")
+def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """SH-10 within-source dedupe + SH-11 priority + SH-12 unverified: cluster a
+    run's source records with the MG-3 matcher, build one prep_company per cluster,
+    link the records, re-home + dedupe contacts, set identity_status (unverified
+    when no verified website or Place ID), score priority 1–5, and open an M1
+    review item for each review-band pair. Idempotent per run. Returns companies
+    built."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute("SELECT settings_version_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    sv = run["settings_version_id"] if run else None
+    run_year = datetime.now(timezone.utc).year
+    abbrev = _load_abbrev(conn, sv)
+    generic = namecheck.DEFAULT_GENERIC_WORDS
+
+    rows = conn.execute(
+        "SELECT * FROM prep_source_records WHERE run_id=%s ORDER BY created_at, id", (run_id,)
+    ).fetchall()
+    if not rows:
+        return 0
+    distributor_id = rows[0]["distributor_id"]
+    shared_domains, shared_phones = _load_shared_identifiers(conn, distributor_id)
+
+    recs: list[dict] = []
+    for r in rows:
+        recs.append({
+            "name": r["name"], "root_domain": r["root_domain"], "website_status": r["website_status"],
+            "place_id": r["place_id"], "phone": r["phone"], "street": r["street"], "zip5": r["zip5"],
+            "unit": r["unit"], "multi_unit": r["multi_unit"], "lat": r["lat"], "lng": r["lng"],
+            "confirmed": r["address_status"] == "valid",
+            "shared_domain": (r["root_domain"] or "").strip().lower() in shared_domains,
+            "shared_phone": (r["phone"] or "").strip().lower() in shared_phones,
+            "_row": r,
+        })
+
+    clusters, review_pairs = matching.cluster_records(recs, abbrev, generic)
+    review_idx = {i for pair in review_pairs for i in pair[:2]}
+
+    made = 0
+    with conn.transaction():
+        # idempotent reset for this run
+        conn.execute(
+            "UPDATE prep_contacts SET company_id=NULL WHERE company_id IN (SELECT id FROM prep_companies WHERE run_id=%s)",
+            (run_id,),
+        )
+        conn.execute(
+            "DELETE FROM prep_company_links WHERE company_id IN (SELECT id FROM prep_companies WHERE run_id=%s)",
+            (run_id,),
+        )
+        conn.execute("DELETE FROM prep_companies WHERE run_id=%s", (run_id,))
+        conn.execute("DELETE FROM prep_review_items WHERE run_id=%s AND queue='M1'", (run_id,))
+
+        for cluster in clusters:
+            members = [recs[i] for i in cluster]
+            primary = _pick_primary(members)
+            ordered = [primary] + [m for m in members if m is not primary]
+
+            def pick(field):
+                for m in ordered:
+                    v = m["_row"][field]
+                    if v not in (None, ""):
+                        return v
+                return None
+
+            vals = {f: pick(f) for f in _COMPANY_FIELDS}
+            has_identity = any(m["_row"]["website_status"] == "verified" or m["_row"]["place_id"] for m in members)
+            identity_status = "confirmed" if has_identity else "unverified"
+
+            sr_ids = [m["_row"]["id"] for m in members]
+            team_count = _distinct_contact_count(conn, sr_ids)
+            review_max = max((m["_row"]["review_count"] or 0) for m in members)
+            commercial = any((m["_row"]["rdi"] or "").lower() == "commercial" for m in members)
+            fleet = any((m["_row"]["total_vehicles"] or 0) > 0 for m in members)
+            fresh_mobile = _website_fresh_mobile(conn, vals["root_domain"], run_year)
+            pscore, psignals, pexpl = priority.priority_signals(
+                vio_fleet=fleet, commercial_address=commercial, website_fresh_mobile=fresh_mobile,
+                team_count=team_count, services_count=0, areas_count=0, review_count=review_max,
+            )
+
+            in_review = any(i in review_idx for i in cluster)
+            company_id = conn.execute(
+                "INSERT INTO prep_companies (run_id, distributor_id, name, address, city, state, zip5, phone, "
+                "website, root_domain, place_id, lat, lng, industry, total_vehicles, truck_count, van_count, "
+                "status, owner_id, source_program_id, identity_status, priority_score, priority_signals, "
+                "priority_explanation, pipeline_state, hold_reason, settings_version_id) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                (
+                    run_id, distributor_id, vals["name"], vals["street"], vals["city"], vals["state"], vals["zip5"],
+                    vals["phone"], vals["website"], vals["root_domain"], vals["place_id"], vals["lat"], vals["lng"],
+                    vals["industry"], vals["total_vehicles"], vals["truck_count"], vals["van_count"],
+                    vals["status"], vals["owner_id"], vals["source_program_id"], identity_status, pscore,
+                    json.dumps(psignals), pexpl,
+                    "in_progress" if in_review else "ready", "match_review" if in_review else None, sv,
+                ),
+            ).fetchone()["id"]
+
+            for m in members:
+                conn.execute(
+                    "INSERT INTO prep_company_links (company_id, source_record_id) VALUES (%s,%s)",
+                    (company_id, m["_row"]["id"]),
+                )
+                conn.execute(
+                    "UPDATE prep_contacts SET company_id=%s WHERE source_record_id=%s",
+                    (company_id, m["_row"]["id"]),
+                )
+            _dedup_company_contacts(conn, company_id)
+            made += 1
+
+        for (i, j, sc) in review_pairs:
+            conn.execute(
+                "INSERT INTO prep_review_items (run_id, distributor_id, queue, payload) VALUES (%s,%s,'M1',%s)",
+                (
+                    run_id, distributor_id,
+                    json.dumps({
+                        "source_record_ids": [str(recs[i]["_row"]["id"]), str(recs[j]["_row"]["id"])],
+                        "names": [recs[i]["_row"]["name"], recs[j]["_row"]["name"]],
+                        "score": sc, "reason": "possible_duplicate",
+                    }),
+                ),
+            )
+
+    log.info("assemble_companies run=%s companies=%s review_pairs=%s", run_id, made, len(review_pairs))
+    return made
