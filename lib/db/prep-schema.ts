@@ -227,7 +227,10 @@ export const prepContacts = pgTable(
   "prep_contacts",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id").notNull().references(() => prepCompanies.id),
+    // Null until company assembly (SH-10/LS): SH-9 extracts per source record and
+    // links to a company later. One of companyId / sourceRecordId is always set.
+    companyId: uuid("company_id").references(() => prepCompanies.id),
+    sourceRecordId: uuid("source_record_id").references(() => prepSourceRecords.id),
     firstName: text("first_name"),
     lastName: text("last_name"),
     title: text("title"),
@@ -240,7 +243,10 @@ export const prepContacts = pgTable(
     evidenceUrl: text("evidence_url"),
     createdAt: now(),
   },
-  (t) => [index("prep_contacts_company_idx").on(t.companyId)],
+  (t) => [
+    index("prep_contacts_company_idx").on(t.companyId),
+    index("prep_contacts_source_record_idx").on(t.sourceRecordId),
+  ],
 );
 
 // ── 3. Review and decisions ──────────────────────────────────────────────────

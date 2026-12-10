@@ -7,19 +7,47 @@ import os
 
 from .base import AiProvider, AiRequest, AiResult
 
-# Default model; overridable per request or via PREP_AI_MODEL. A capable,
-# cost-reasonable default for extraction; the pilot sets the final model in the
-# settings version.
+# Default (Pass A / cheaper) model and the stronger Pass B model, overridable per
+# request or via env. The pilot sets the final models in the settings version.
 DEFAULT_AI_MODEL = os.environ.get("PREP_AI_MODEL", "claude-sonnet-5-5")
+STRONG_AI_MODEL = os.environ.get("PREP_AI_MODEL_STRONG", "claude-opus-4-8")
+
+
+def _stub_people() -> list[dict]:
+    return [
+        {
+            "first_name": "Jane", "last_name": "Doe", "title_as_written": "President",
+            "role_category": "owner", "current_status": "current",
+            "evidence_quote": "Jane Doe, President", "evidence_url": "",
+        },
+        {
+            "first_name": "John", "last_name": "Senior", "title_as_written": "Founder (1975–2001)",
+            "role_category": "owner", "current_status": "historical",
+            "evidence_quote": "founded by John Senior", "evidence_url": "",
+        },
+    ]
 
 
 class StubAi:
-    """Deterministic, offline. Returns an empty-but-valid JSON object so callers
-    that expect JSON (name band, contact extraction) can run without an API key."""
+    """Deterministic, offline. Returns purpose-shaped JSON so the name-band and
+    contact-extraction flows run without an API key. name_check → unsure (routes
+    to review); contacts_* → a canned current owner + a historical founder."""
 
     def complete(self, request: AiRequest) -> AiResult:
+        purpose = request.purpose or ""
+        if purpose == "name_check":
+            payload: dict = {
+                "same_business": "unsure", "relationship": "division",
+                "name": "", "evidence": "", "evidence_url": "",
+            }
+        elif purpose.startswith("contacts"):
+            payload = {"people": _stub_people()}
+            if purpose.endswith("pass_a"):
+                payload.update({"services": [], "locations": [], "areas_served": []})
+        else:
+            payload = {"stub": True, "purpose": purpose}
         return AiResult(
-            text=json.dumps({"stub": True, "purpose": request.purpose}),
+            text=json.dumps(payload),
             model="stub",
             input_tokens=0,
             output_tokens=0,

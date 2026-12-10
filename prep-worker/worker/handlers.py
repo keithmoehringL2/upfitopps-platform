@@ -13,8 +13,9 @@ from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, crawl, namecheck
+from . import cleanup, contacts, crawl, namecheck
 from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
+from .adapters.ai import STRONG_AI_MODEL
 from .adapters.base import AddressQuery, AiRequest
 from .stages import register
 
@@ -543,3 +544,118 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     log.info("name_check run=%s assessed=%s", run_id, assessed)
     return assessed
+
+
+_PASS_A_SYSTEM = "You extract people, services, locations and areas served from a business website. Answer only with JSON."
+_PASS_B_SYSTEM = "You extract people from a commercial business's website and judge current vs historical. Answer only with JSON."
+
+
+def _pass_a_prompt(name: str, text: str) -> str:
+    return (
+        f"Company: {name}.\nWebsite text (truncated):\n{text[:6000]}\n\n"
+        'Return ONLY JSON {"people":[{"first_name":"","last_name":"","title_as_written":"",'
+        '"role_category":"owner|executive|fleet_or_operations|purchasing|office|sales|technician|other",'
+        '"current_status":"current|historical|unclear","email":"","phone":"",'
+        '"evidence_quote":"<=25 words","evidence_url":""}],"services":[],"locations":[],"areas_served":[]}. '
+        "Never invent a person who is not named. Return [] for people if none are named."
+    )
+
+
+def _pass_b_prompt(name: str, city: str, state: str, run_date: str, text: str) -> str:
+    return (
+        "You are extracting people from a commercial business's website text.\n"
+        f"Company: {name} ({city}, {state}). Today's date: {run_date}.\n"
+        f"Pages:\n{text[:6000]}\n\n"
+        'For every named person, return JSON {"people":[{"first_name":"","last_name":"",'
+        '"title_as_written":"","role_category":"owner|executive|fleet_or_operations|purchasing|'
+        'office|sales|technician|other","current_status":"current|historical|unclear",'
+        '"evidence_quote":"<=25 words","evidence_url":""}]}.\n'
+        'Rules: "historical" = past tense, a founder of an earlier era, retired, deceased, or '
+        'having handed the business on. "current" = on a team/staff/contact page, or a present-tense '
+        "title with no historical signal. A founder can also be current. If the only mention is in a "
+        'company-history paragraph, use "unclear". Never infer a person who isn\'t named. Return [] if none.'
+    )
+
+
+@register("extract_contacts")
+def extract_contacts(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """SH-9: from believable websites (verified/name_only), AI Pass A extracts
+    people, Pass B (stronger model) makes the founder-vs-current-operator call.
+    Apply the copyright-age downgrade, dedup (email then name), store per source
+    record with suggested-decision-maker flags. One AI pass per domain, cached.
+    Returns people stored."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run_date = datetime.now(timezone.utc)
+    run_year = run_date.year
+    ai = get_ai()
+
+    rows = conn.execute(
+        "SELECT id, name, city, state, root_domain FROM prep_source_records "
+        "WHERE run_id=%s AND website_status IN ('verified','name_only') "
+        "AND root_domain IS NOT NULL AND root_domain <> ''",
+        (run_id,),
+    ).fetchall()
+
+    domain_people: dict[str, list[dict]] = {}
+    stored = 0
+    decision_makers = 0
+    with conn.transaction():
+        for r in rows:
+            rd = r["root_domain"]
+            pages = conn.execute("SELECT content FROM prep_web_pages WHERE root_domain=%s", (rd,)).fetchall()
+            if not pages:
+                continue
+            text = crawl.extract_text(" ".join((p["content"] or "") for p in pages))
+
+            if rd not in domain_people:
+                a = ai.complete(
+                    AiRequest(purpose="contacts_pass_a", prompt=_pass_a_prompt(r["name"] or "", text),
+                              system=_PASS_A_SYSTEM, max_tokens=1500)
+                )
+                conn.execute(
+                    "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) VALUES (%s,'contacts_pass_a',%s,%s,%s)",
+                    (run_id, a.model, a.input_tokens + a.output_tokens, json.dumps({"domain": rd})),
+                )
+                people = (_parse_json(a.text) or {}).get("people") or []
+                if people:  # Pass B only when Pass A found someone
+                    b = ai.complete(
+                        AiRequest(
+                            purpose="contacts_pass_b", model=STRONG_AI_MODEL,
+                            prompt=_pass_b_prompt(r["name"] or "", r["city"] or "", r["state"] or "", run_date.date().isoformat(), text),
+                            system=_PASS_B_SYSTEM, max_tokens=1500,
+                        )
+                    )
+                    conn.execute(
+                        "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) VALUES (%s,'contacts_pass_b',%s,%s,%s)",
+                        (run_id, b.model, b.input_tokens + b.output_tokens, json.dumps({"domain": rd})),
+                    )
+                    people_b = (_parse_json(b.text) or {}).get("people")
+                    if people_b:
+                        people = people_b
+                newest = contacts.newest_copyright_year(text)
+                people = contacts.apply_copyright_downgrade(people, newest, run_year)
+                domain_people[rd] = contacts.merge_people(people)
+
+            # idempotent re-run: replace this record's website-sourced contacts
+            conn.execute("DELETE FROM prep_contacts WHERE source_record_id=%s AND source='website'", (r["id"],))
+            for p in domain_people[rd]:
+                role, status = p.get("role_category"), p.get("current_status")
+                dm = contacts.is_suggested_decision_maker(role, status)
+                conn.execute(
+                    "INSERT INTO prep_contacts (source_record_id, first_name, last_name, title, email, phone, "
+                    "role_category, current_status, source, is_suggested_decision_maker, evidence_url) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'website',%s,%s)",
+                    (
+                        r["id"], p.get("first_name"), p.get("last_name"),
+                        p.get("title_as_written") or p.get("title"),
+                        (p.get("email") or None), (p.get("phone") or None),
+                        role, status, dm, p.get("evidence_url"),
+                    ),
+                )
+                stored += 1
+                if dm:
+                    decision_makers += 1
+
+    log.info("extract_contacts run=%s people=%s decision_makers=%s", run_id, stored, decision_makers)
+    return stored
