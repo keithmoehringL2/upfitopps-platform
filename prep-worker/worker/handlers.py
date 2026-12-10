@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, contacts, crawl, matching, namecheck, priority
+from . import cleanup, contacts, crawl, export, matching, namecheck, priority, search
 from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
 from .adapters.ai import STRONG_AI_MODEL
 from .adapters.base import AddressQuery, AiRequest
@@ -847,3 +847,225 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     log.info("assemble_companies run=%s companies=%s review_pairs=%s", run_id, made, len(review_pairs))
     return made
+
+
+# Default cell radius (m): small enough to stay under Google's ~60-result cap.
+LS_CELL_RADIUS_M = 3000
+LS_MAX_ROUNDS = 3
+
+_ADDR_RE = re.compile(r"\b([A-Z]{2})\s+(\d{5})(?:-\d{4})?\b")
+
+
+def _parse_formatted_address(fa: Optional[str]) -> tuple[str, str, str, str]:
+    """"100 Main St, Anytown, OH 44101, USA" → (street, city, state, zip)."""
+    parts = [p.strip() for p in (fa or "").split(",") if p.strip()]
+    street = parts[0] if parts else ""
+    city = parts[1] if len(parts) >= 2 else ""
+    state = zip5 = ""
+    for p in parts[2:]:
+        m = _ADDR_RE.search(p)
+        if m:
+            state, zip5 = m.group(1), m.group(2)
+            break
+    return street, city, state, zip5
+
+
+def _load_ls_keywords(conn: psycopg.Connection, sv: Any, industries: list[str]) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """Return (keywords_by_industry, keyword_lower → industry). Falls back to the
+    industry name itself when no keywords are seeded for it."""
+    by_ind: dict[str, list[str]] = {}
+    if sv is not None:
+        for r in conn.execute(
+            "SELECT industry, keyword FROM prep_industry_keywords WHERE settings_version_id=%s", (sv,)
+        ).fetchall():
+            by_ind.setdefault(r["industry"], []).append(r["keyword"])
+    kw_industry: dict[str, str] = {}
+    out: dict[str, list[str]] = {}
+    for ind in industries:
+        ks = by_ind.get(ind) or [ind]
+        out[ind] = ks
+        for k in ks:
+            kw_industry.setdefault(k.strip().lower(), ind)
+    return out, kw_industry
+
+
+def _round_keywords(by_ind: dict[str, list[str]], industries: list[str], round_no: int) -> list[str]:
+    """Round 1 = each industry's first keyword; later rounds = the next alternate
+    keyword per industry (coverage check). Empty when no alternates remain."""
+    idx = round_no - 1
+    kws: list[str] = []
+    seen: set[str] = set()
+    for ind in industries:
+        ks = by_ind.get(ind) or [ind]
+        if idx < len(ks):
+            k = ks[idx]
+            if k.strip().lower() not in seen:
+                seen.add(k.strip().lower())
+                kws.append(k)
+    return kws
+
+
+@register("local_search_discovery")
+def local_search_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """LS-1…LS-5: build the keyword × area-cell search list, run Google discovery
+    deduped by Place ID, hold back permanently-closed and excluded-type places,
+    log every search, and run the coverage check (up to 3 rounds, stop when a
+    round finds nothing new). Every kept record is a prospect with no owner,
+    no source_program_id, and blank fleet fields. Returns records created."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute(
+        "SELECT distributor_id, settings_version_id, selected_industries, center_lat, center_lng, radius_meters "
+        "FROM prep_runs WHERE id=%s",
+        (run_id,),
+    ).fetchone()
+    if not run or run["center_lat"] is None or run["radius_meters"] is None:
+        log.warning("local_search_discovery run=%s missing territory", run_id)
+        return 0
+    distributor_id = run["distributor_id"]
+    sv = run["settings_version_id"]
+    industries = list(run["selected_industries"] or [])
+    cell_radius = payload.get("cell_radius_m") or LS_CELL_RADIUS_M
+    cells = search.build_area_cells(run["center_lat"], run["center_lng"], run["radius_meters"], cell_radius)
+    by_ind, kw_industry = _load_ls_keywords(conn, sv, industries)
+    excluded_types = {
+        r["place_type"]
+        for r in conn.execute(
+            "SELECT place_type FROM prep_place_type_mappings WHERE settings_version_id=%s AND industry IS NULL",
+            (sv,),
+        ).fetchall()
+    } if sv is not None else set()
+    places = get_places()
+
+    seen_place_ids: set[str] = set()
+    created = 0
+    held = 0
+
+    def run_round(round_no: int, keywords: list[str]) -> int:
+        nonlocal created, held
+        round_new = 0
+        for (kw, lat, lng) in search.build_search_list(keywords, cells):
+            results = places.search_text(kw, lat=lat, lng=lng, radius_m=cell_radius)
+            new_here = 0
+            for pr in results:
+                pid = pr.place_id
+                if not pid or pid in seen_place_ids:
+                    continue
+                seen_place_ids.add(pid)
+                action, _reason = search.classify_place(pr.types, pr.business_status, excluded_types)
+                if action == "hold":
+                    held += 1
+                    continue
+                street, city, state, zip5 = _parse_formatted_address(pr.formatted_address)
+                conn.execute(
+                    "INSERT INTO prep_source_records (run_id, distributor_id, label, name, street, city, state, "
+                    "zip5, phone, website, place_id, lat, lng, industry, status, review_count) "
+                    "VALUES (%s,%s,'local_search',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'prospect',%s)",
+                    (run_id, distributor_id, pr.name, street or None, city or None, state or None, zip5 or None,
+                     pr.phone or None, pr.website or None, pid, pr.lat, pr.lng,
+                     kw_industry.get(kw.strip().lower()), pr.review_count or 0),
+                )
+                created += 1
+                new_here += 1
+                round_new += 1
+            conn.execute(
+                "INSERT INTO prep_search_log (run_id, keyword, area, round, results_count, new_place_ids) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (run_id, kw, f"{lat},{lng}", round_no, len(results), new_here),
+            )
+        return round_new
+
+    with conn.transaction():
+        run_round(1, _round_keywords(by_ind, industries, 1))
+        for rnd in range(2, LS_MAX_ROUNDS + 1):
+            alt = _round_keywords(by_ind, industries, rnd)
+            if not alt:
+                break
+            if run_round(rnd, alt) == 0:  # coverage: stop when a round adds nothing
+                break
+
+    log.info("local_search_discovery run=%s created=%s held=%s cells=%s", run_id, created, held, len(cells))
+    return created
+
+
+def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """EX / OF-1: write the run's ready companies + their contacts to a
+    prep_export_batch as companies.csv / contacts.csv text (dev store; a blob
+    path replaces the inline text later). Held/in-review companies are excluded
+    until resolved. Returns companies exported."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute("SELECT distributor_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    distributor_id = run["distributor_id"] if run else None
+
+    comps = conn.execute(
+        "SELECT * FROM prep_companies WHERE run_id=%s AND pipeline_state IN ('ready','exported') ORDER BY name",
+        (run_id,),
+    ).fetchall()
+    comp_rows: list[dict] = []
+    cont_rows: list[dict] = []
+    for c in comps:
+        comp_rows.append(export.company_row(dict(c)))
+        for k in conn.execute(
+            "SELECT * FROM prep_contacts WHERE company_id=%s ORDER BY last_name, first_name", (c["id"],)
+        ).fetchall():
+            cont_rows.append(export.contact_row(dict(k), str(c["id"])))
+
+    companies_csv = export.to_csv(export.COMPANY_COLUMNS, comp_rows)
+    contacts_csv = export.to_csv(export.CONTACT_COLUMNS, cont_rows)
+
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM prep_export_rows WHERE batch_id IN (SELECT id FROM prep_export_batches WHERE run_id=%s)",
+            (run_id,),
+        )
+        conn.execute("DELETE FROM prep_export_batches WHERE run_id=%s", (run_id,))
+        batch_id = conn.execute(
+            "INSERT INTO prep_export_batches (run_id, distributor_id, record_count, files) "
+            "VALUES (%s,%s,%s,%s) RETURNING id",
+            (run_id, distributor_id, len(comp_rows),
+             json.dumps({"companies_csv": companies_csv, "contacts_csv": contacts_csv,
+                         "companies_count": len(comp_rows), "contacts_count": len(cont_rows)})),
+        ).fetchone()["id"]
+        for c, crow in zip(comps, comp_rows):
+            conn.execute(
+                "INSERT INTO prep_export_rows (batch_id, company_id, row) VALUES (%s,%s,%s)",
+                (batch_id, c["id"], json.dumps(crow)),
+            )
+        conn.execute(
+            "UPDATE prep_companies SET pipeline_state='exported' WHERE run_id=%s AND pipeline_state='ready'",
+            (run_id,),
+        )
+
+    log.info("export_run run=%s companies=%s contacts=%s", run_id, len(comp_rows), len(cont_rows))
+    return len(comp_rows)
+
+
+# The LS pipeline, in PRD order: discover → verify/crawl the website → contacts →
+# address check → assemble (dedupe + priority) → export.
+_LS_STAGES = (local_search_discovery, clean_up, website_discovery, website_crawl,
+              name_check, extract_contacts, address_check, assemble_companies)
+
+
+@register("local_search")
+def local_search(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """Run the whole local search processor for a run, then export. Sets the run
+    status to review when any review item is open, else complete. Returns
+    companies exported."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    conn.execute(
+        "UPDATE prep_runs SET status='running', started_at=COALESCE(started_at, now()) WHERE id=%s", (run_id,)
+    )
+    for stage in _LS_STAGES:
+        stage(conn, job)
+    exported = export_run(conn, job)
+    open_reviews = conn.execute(
+        "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open'", (run_id,)
+    ).fetchone()["n"]
+    conn.execute(
+        "UPDATE prep_runs SET status=%s, finished_at=now() WHERE id=%s",
+        ("review" if open_reviews else "complete", run_id),
+    )
+    log.info("local_search run=%s exported=%s open_reviews=%s", run_id, exported, open_reviews)
+    return exported
