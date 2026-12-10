@@ -10,6 +10,8 @@ from typing import Any
 import psycopg
 
 from . import cleanup
+from .adapters import get_address_checker
+from .adapters.base import AddressQuery
 from .stages import register
 
 log = logging.getLogger("worker.handlers")
@@ -74,3 +76,66 @@ def clean_up(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     log.info("clean_up run=%s records=%s", run_id, n)
     return n
+
+
+@register("address_check")
+def address_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """SH-3: run each source record's address through the certified USPS vendor.
+    On a match, overwrite the address with the standardized form (title-cased for
+    display, abbreviations kept) and store RDI, multi-unit, lat/lng and the
+    address_status outcome. No match → record address_status only. Returns the
+    number of records processed (those with a street)."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    checker = get_address_checker()
+
+    rows = conn.execute(
+        "SELECT id, street, unit, city, state, zip5 FROM prep_source_records WHERE run_id=%s",
+        (run_id,),
+    ).fetchall()
+
+    processed = 0
+    matched = 0
+    with conn.transaction():
+        for r in rows:
+            if not (r["street"] or "").strip():
+                continue
+            res = checker.check(
+                AddressQuery(
+                    street=r["street"] or "",
+                    city=r["city"] or "",
+                    state=r["state"] or "",
+                    zip=r["zip5"] or "",
+                    unit=r["unit"] or "",
+                )
+            )
+            status = cleanup.classify_address(res.matched, res.deliverable)
+            if res.matched:
+                conn.execute(
+                    "UPDATE prep_source_records SET street=%s, city=%s, state=%s, zip5=%s, "
+                    "unit=%s, rdi=%s, multi_unit=%s, lat=COALESCE(%s, lat), lng=COALESCE(%s, lng), "
+                    "address_status=%s WHERE id=%s",
+                    (
+                        cleanup.titlecase_address(res.standardized_street) or None,
+                        cleanup.titlecase_name(cleanup.collapse_ws(res.city)) or None,
+                        (res.state or "").upper()[:2] or None,
+                        (res.zip5 or r["zip5"]) or None,
+                        (res.unit or r["unit"]) or None,
+                        res.rdi,
+                        res.multi_unit,
+                        res.lat,
+                        res.lng,
+                        status,
+                        r["id"],
+                    ),
+                )
+                matched += 1
+            else:
+                conn.execute(
+                    "UPDATE prep_source_records SET address_status=%s WHERE id=%s",
+                    (status, r["id"]),
+                )
+            processed += 1
+
+    log.info("address_check run=%s processed=%s matched=%s", run_id, processed, matched)
+    return processed

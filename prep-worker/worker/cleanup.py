@@ -203,6 +203,17 @@ def is_free_mail(email_or_domain: Optional[str], free_mail_domains: set[str]) ->
     return d in free_mail_domains
 
 
+# ── address check outcome (SH-3) ─────────────────────────────────────────────
+def classify_address(matched: bool, deliverable: bool) -> str:
+    """Raw address-check outcome for a source record. The company-level
+    identity_status later combines this with a backing Google listing or website
+    (PRD: an address is 'confirmed' only when the check passes AND a current
+    source backs it)."""
+    if not matched:
+        return "no_match"
+    return "valid" if deliverable else "undeliverable"
+
+
 # ── industry ─────────────────────────────────────────────────────────────────
 def map_industry(
     label: Optional[str],

@@ -1,0 +1,1 @@
+ALTER TABLE "prep_source_records" ADD COLUMN "address_status" text;

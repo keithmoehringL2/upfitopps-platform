@@ -138,6 +138,7 @@ export const prepSourceRecords = pgTable(
     industry: text("industry"),
     rdi: text("rdi"), // residential/commercial delivery indicator
     multiUnit: boolean("multi_unit"),
+    addressStatus: text("address_status"), // SH-3 check: valid / undeliverable / no_match
     status: text("status"),
     ownerId: uuid("owner_id"),
     totalVehicles: integer("total_vehicles"),

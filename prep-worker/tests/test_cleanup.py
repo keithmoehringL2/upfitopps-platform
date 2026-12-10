@@ -73,5 +73,10 @@ check("industry case-insensitive", c.map_industry("plumbing hvac", inds, sic), "
 check("industry via sic", c.map_industry("Plumbing Heating & Air Conditioning", inds, sic), "Plumbing HVAC")
 check("industry unmapped", c.map_industry("Underwater Basket Weaving", inds, sic), None)
 
+# address check outcome
+check("addr valid", c.classify_address(True, True), "valid")
+check("addr undeliverable", c.classify_address(True, False), "undeliverable")
+check("addr no match", c.classify_address(False, False), "no_match")
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)
