@@ -24,17 +24,34 @@ import {
 
 // Starting thresholds. These are deliberate placeholders — the real values are
 // set from real data during the pilot (Piece 20). Shape is what the worker reads.
+// Starting thresholds for the pilot (ST-1): versioned, and tuned once the pilot
+// runs on real data. Values follow PRD appendix B/C/F. The worker reads
+// website.rescanIntervalDays directly; the match + name-check bands here mirror
+// the constants the Python matcher/name-check use (wiring them to read per-version
+// is a small follow-up), and are recorded so each company's settings version
+// captures the thresholds it ran under.
 export const SETTINGS_DEFAULTS = {
-  schemaVersion: 1 as const,
-  // Record linkage score bands: ≥ autoMergeMin merges automatically; in
-  // [reviewMin, autoMergeMin) goes to review; below reviewMin is no-match.
-  match: { autoMergeMin: 0.92, reviewMin: 0.75 },
-  // Name check (SH-7) confidence bands.
-  nameCheck: { autoAcceptMin: 0.9, reviewMin: 0.7 },
-  // Website crawl (SH-5/6): how stale a cached page may be before a re-crawl.
-  website: { rescanIntervalDays: 90 },
-  // Priority score (SH-11), 1–5. Weights tuned in the pilot.
-  priority: { signalWeights: {} as Record<string, number> },
+  schemaVersion: 2 as const,
+  // Record-linkage score bands on the 0–100 MG-3 scale (appendix B): ≥ autoMergeMin
+  // WITH an exact key merges; [reviewMin, autoMergeMin) — or ≥ autoMergeMin with no
+  // exact key — goes to review; < reviewMin is no-match.
+  match: { autoMergeMin: 80, reviewMin: 50 },
+  // Name check (SH-7, appendix C) confidence bands, 0–1: ≥ passMin accepts;
+  // [aiMin, passMin) goes to the AI judgment call; < aiMin fails.
+  nameCheck: { passMin: 0.9, aiMin: 0.6 },
+  // Website crawl (SH-5/6): how stale a cached page may be before a re-crawl
+  // (12 months), and the per-domain page cap.
+  website: { rescanIntervalDays: 365, maxPages: 15 },
+  // Local search (LS-1): cell radius (m), small enough to stay under Google's
+  // ~60-result cap, and the coverage-round cap (LS-3).
+  localSearch: { cellRadiusMeters: 3000, maxCoverageRounds: 3 },
+  // Priority score (SH-11): the yes/no signal thresholds. The score maps the
+  // signal COUNT (not a weighted sum): 0→1, 1→2, 2→3, 3–4→4, 5+→5.
+  priority: { websiteFreshMonths: 12, minTeam: 3, minServices: 5, minAreas: 3, minReviews: 20 },
+  // Match distance bands (m): within near → +10, beyond far → −20 (appendix B).
+  distance: { nearMeters: 150, farMeters: 25000 },
+  // VIO name truncation flag (VP-6): a name at exactly this length is treated as cut off.
+  vioNameTruncationLen: 30,
   // Treat free / ISP mail domains as non-business when judging contacts.
   freeMail: { treatAsNonBusiness: true },
 } as const;
