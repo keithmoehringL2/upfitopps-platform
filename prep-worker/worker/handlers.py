@@ -4,13 +4,16 @@ __main__ imports it so the worker knows them. Piece 11 adds `clean_up` (SH-2).
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import psycopg
 
-from . import cleanup
-from .adapters import get_address_checker, get_places
+from . import cleanup, crawl
+from .adapters import get_address_checker, get_places, get_website_fetcher, get_website_renderer
 from .adapters.base import AddressQuery
 from .stages import register
 
@@ -241,3 +244,150 @@ def website_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     log.info("website_discovery run=%s set=%s", run_id, set_count)
     return set_count
+
+
+def _load_page_keywords(conn: psycopg.Connection, settings_version_id: Any) -> dict[str, list[str]]:
+    km: dict[str, list[str]] = {}
+    if settings_version_id is not None:
+        for row in conn.execute(
+            "SELECT page_type, keyword FROM prep_page_keywords WHERE settings_version_id=%s",
+            (settings_version_id,),
+        ).fetchall():
+            km.setdefault(row["page_type"], []).append(row["keyword"])
+    return km or {k: list(v) for k, v in crawl.DEFAULT_PAGE_KEYWORDS.items()}
+
+
+def _rescan_days(conn: psycopg.Connection, settings_version_id: Any) -> int:
+    if settings_version_id is not None:
+        row = conn.execute(
+            "SELECT data FROM prep_settings_versions WHERE id=%s", (settings_version_id,)
+        ).fetchone()
+        if row and isinstance(row["data"], dict):
+            return int((row["data"].get("website") or {}).get("rescanIntervalDays", 90))
+    return 90
+
+
+def _fetch_maybe_render(fetcher, renderer, url: str):
+    """Plain fetch; re-fetch rendered when the page comes back JS-thin."""
+    fr = fetcher.fetch(url)
+    if crawl.needs_render(fr.ok, fr.text):
+        rr = renderer.fetch(url)
+        if rr.ok and len(rr.text) > len(fr.text):
+            return rr
+    return fr
+
+
+def _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer) -> int:
+    home = _fetch_maybe_render(fetcher, renderer, home_url)
+    if not home.ok:
+        return 0
+    base = home.final_url or home_url
+    links = crawl.extract_links(home.text, base)
+    sitemap = fetcher.fetch(f"https://{domain}/sitemap.xml")
+    sitemap_urls = crawl.parse_sitemap(sitemap.text, base) if sitemap.ok else []
+    plan = crawl.plan_crawl_urls(base, links, sitemap_urls, keyword_map)
+
+    written = 0
+    with conn.transaction():
+        for url in plan:
+            fr = home if url == base else _fetch_maybe_render(fetcher, renderer, url)
+            if not fr.ok:
+                continue
+            text = crawl.extract_text(fr.text)
+            page_type = crawl.classify_page_type(url, "", keyword_map)
+            content_hash = hashlib.sha1(fr.text.encode("utf-8", "ignore")).hexdigest()
+            conn.execute(
+                "INSERT INTO prep_web_pages (root_domain, url, page_type, fetched_at, content_hash, content, rendered) "
+                "VALUES (%s, %s, %s, now(), %s, %s, %s) "
+                "ON CONFLICT (url) DO UPDATE SET page_type=EXCLUDED.page_type, fetched_at=now(), "
+                "content_hash=EXCLUDED.content_hash, content=EXCLUDED.content, rendered=EXCLUDED.rendered",
+                (domain, url, page_type, content_hash, text, fr.rendered),
+            )
+            written += 1
+    return written
+
+
+def _provisional_name_match(name: str, text: str) -> bool:
+    """Rough name-on-site check for SH-6 now; SH-7 (Piece 15) replaces it with the
+    scored/AI bands."""
+    if not name:
+        return False
+    norm = cleanup.normalize_name(name).lower()
+    low = text.lower()
+    if norm and norm in low:
+        return True
+    toks = [t for t in re.split(r"[^a-z0-9]+", norm) if len(t) > 2]
+    return bool(toks) and all(t in low for t in toks)
+
+
+@register("website_crawl")
+def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """SH-5 + SH-6. Cache-first per domain: if prep_web_pages has pages fetched
+    within the rescan interval, reuse them; else crawl home + typed pages (<=~15,
+    two deep) into the shared cache. Then set each record's website_status
+    (verified/name_only/rejected/none). Returns the number of records statused."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+
+    run = conn.execute("SELECT settings_version_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    sv = run["settings_version_id"] if run else None
+    keyword_map = _load_page_keywords(conn, sv)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=_rescan_days(conn, sv))
+    fetcher = get_website_fetcher()
+    renderer = get_website_renderer()
+
+    domains = [
+        r["root_domain"]
+        for r in conn.execute(
+            "SELECT DISTINCT root_domain FROM prep_source_records "
+            "WHERE run_id=%s AND root_domain IS NOT NULL AND root_domain <> ''",
+            (run_id,),
+        ).fetchall()
+    ]
+
+    crawled = 0
+    for domain in domains:
+        fresh = conn.execute(
+            "SELECT 1 FROM prep_web_pages WHERE root_domain=%s AND fetched_at >= %s LIMIT 1",
+            (domain, cutoff),
+        ).fetchone()
+        if fresh:
+            continue  # cache hit — reuse existing pages
+        rec = conn.execute(
+            "SELECT website FROM prep_source_records WHERE run_id=%s AND root_domain=%s "
+            "AND website IS NOT NULL AND website <> '' LIMIT 1",
+            (run_id, domain),
+        ).fetchone()
+        home_url = rec["website"] if rec else f"https://{domain}/"
+        _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer)
+        crawled += 1
+
+    statused = 0
+    with conn.transaction():
+        for r in conn.execute(
+            "SELECT id, name, root_domain, phone, street, zip5 FROM prep_source_records WHERE run_id=%s",
+            (run_id,),
+        ).fetchall():
+            rd = r["root_domain"]
+            pages = (
+                conn.execute("SELECT content FROM prep_web_pages WHERE root_domain=%s", (rd,)).fetchall()
+                if rd
+                else []
+            )
+            if not pages:
+                conn.execute(
+                    "UPDATE prep_source_records SET website_status=%s WHERE id=%s", ("none", r["id"])
+                )
+                statused += 1
+                continue
+            text = " ".join((p["content"] or "") for p in pages)
+            name_ok = _provisional_name_match(r["name"] or "", text)
+            signal = crawl.phone_on_page(text, r["phone"]) or crawl.address_on_page(text, r["street"], r["zip5"])
+            conn.execute(
+                "UPDATE prep_source_records SET website_status=%s WHERE id=%s",
+                (crawl.website_status(True, name_ok, signal), r["id"]),
+            )
+            statused += 1
+
+    log.info("website_crawl run=%s domains_crawled=%s statused=%s", run_id, crawled, statused)
+    return statused

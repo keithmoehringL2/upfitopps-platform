@@ -303,6 +303,9 @@ export const prepWebPages = pgTable(
     fetchedAt: timestamp("fetched_at", { withTimezone: true }),
     contentHash: text("content_hash"),
     storagePath: text("storage_path"),
+    // Extracted visible text (dev store; a blob backend can replace this later,
+    // with storage_path pointing to the object and content left null).
+    content: text("content"),
     rendered: boolean("rendered").notNull().default(false),
     createdAt: now(),
   },

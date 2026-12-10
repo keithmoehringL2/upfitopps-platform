@@ -65,9 +65,23 @@ def get_website_fetcher() -> WebsiteFetcher:
     return StubWebsiteFetcher()
 
 
+def get_website_renderer() -> WebsiteFetcher:
+    """The JS render fallback (SH-5). Defaults to stub so offline runs need no
+    browser; set PREP_WEBSITE_RENDERER=playwright to use headless Chromium."""
+    choice = _pick("PREP_WEBSITE_RENDERER", "stub")
+    if choice == "playwright":
+        from .website import PlaywrightWebsiteFetcher
+
+        return PlaywrightWebsiteFetcher()
+    from .website import StubWebsiteFetcher
+
+    return StubWebsiteFetcher()
+
+
 __all__ = [
     "get_address_checker",
     "get_places",
     "get_ai",
     "get_website_fetcher",
+    "get_website_renderer",
 ]

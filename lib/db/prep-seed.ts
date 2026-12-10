@@ -17,6 +17,7 @@ import {
   prepFreeMailDomains,
   prepIndustries,
   prepNameWords,
+  prepPageKeywords,
   prepSettingsVersions,
   prepSicMappings,
 } from "./prep-schema";
@@ -49,11 +50,24 @@ export const FREE_MAIL_DOMAINS: string[] = [
   "cox.net", "charter.net", "earthlink.net", "frontier.com", "windstream.net",
 ];
 
+// Page-type link/URL keywords for the website crawl (SH-5, PRD appendix E). Fixed
+// config, not distributor data; mirrored by DEFAULT_PAGE_KEYWORDS in the worker's
+// crawl.py (the worker falls back to that when a version has no rows).
+export const PAGE_KEYWORDS: { pageType: string; keyword: string }[] = [
+  ...["contact", "contact-us", "get-in-touch", "reach-us"].map((keyword) => ({ pageType: "contact", keyword })),
+  ...["about", "our-story", "history", "who-we-are"].map((keyword) => ({ pageType: "about", keyword })),
+  ...["team", "staff", "our-people", "meet-the-team", "leadership"].map((keyword) => ({ pageType: "team", keyword })),
+  ...["services", "what-we-do"].map((keyword) => ({ pageType: "services", keyword })),
+  ...["locations", "offices", "branches", "find-us"].map((keyword) => ({ pageType: "locations", keyword })),
+  ...["service-area", "areas-we-serve", "communities", "cities"].map((keyword) => ({ pageType: "areas_served", keyword })),
+];
+
 export interface SeedData {
   industries: string[];
   sicMappings: { sic: string; industry: string }[];
   nameWords: { word: string; expansion: string }[];
   freeMailDomains: string[];
+  pageKeywords: { pageType: string; keyword: string }[];
 }
 
 /** Read and parse the seed CSVs from a directory (default prep-worker/seed). Pure. */
@@ -81,13 +95,13 @@ export function parseSeedData(seedDir: string): SeedData {
     .map((r) => ({ word: (r[0] ?? "").trim(), expansion: (r[1] ?? "").trim() }))
     .filter((w) => w.word);
 
-  return { industries, sicMappings, nameWords, freeMailDomains: FREE_MAIL_DOMAINS };
+  return { industries, sicMappings, nameWords, freeMailDomains: FREE_MAIL_DOMAINS, pageKeywords: PAGE_KEYWORDS };
 }
 
 export interface SeedResult {
   versionId: string;
   version: number;
-  counts: { industries: number; sicMappings: number; nameWords: number; freeMailDomains: number };
+  counts: { industries: number; sicMappings: number; nameWords: number; freeMailDomains: number; pageKeywords: number };
 }
 
 /**
@@ -146,6 +160,11 @@ export async function seedPrep(
         data.freeMailDomains.map((domain) => ({ settingsVersionId: versionId, domain })),
       );
     }
+    if (data.pageKeywords.length) {
+      await tx.insert(prepPageKeywords).values(
+        data.pageKeywords.map((k) => ({ settingsVersionId: versionId, pageType: k.pageType, keyword: k.keyword })),
+      );
+    }
 
     return {
       versionId,
@@ -155,6 +174,7 @@ export async function seedPrep(
         sicMappings: data.sicMappings.length,
         nameWords: data.nameWords.length,
         freeMailDomains: data.freeMailDomains.length,
+        pageKeywords: data.pageKeywords.length,
       },
     };
   });
