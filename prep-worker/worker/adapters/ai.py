@@ -44,6 +44,11 @@ class StubAi:
             payload = {"people": _stub_people()}
             if purpose.endswith("pass_a"):
                 payload.update({"services": [], "locations": [], "areas_served": []})
+        elif purpose == "site_location":
+            # Offline no-op: report no usable site location so the record keeps
+            # its Google values (never fabricate an address). Real matching needs
+            # the Anthropic adapter.
+            payload = {"locations_on_site": False, "match_found": False, "matched": {}}
         else:
             payload = {"stub": True, "purpose": purpose}
         return AiResult(

@@ -16,8 +16,11 @@ const card: React.CSSProperties = {
   padding: 20,
   border: "1px solid var(--neutral-300)",
   borderRadius: 12,
-  background: "var(--surface, #fff)",
+  background: "#fff",
 };
+
+// White field background (the shared .input class uses the grey --surface).
+const whiteField: React.CSSProperties = { background: "#fff" };
 
 export function LocalSearchProcessor({ distributors }: { distributors: Distributor[] }) {
   const [pending, startTransition] = useTransition();
@@ -100,7 +103,7 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
       ) : (
         <section style={card}>
           <Field label="Distributor">
-            <select className="input" value={distributorId} onChange={(e) => setDistributorId(e.target.value)}>
+            <select className="input" style={whiteField} value={distributorId} onChange={(e) => setDistributorId(e.target.value)}>
               <option value="">Select a distributor…</option>
               {distributors.map((d) => (
                 <option key={d.id} value={d.id}>{d.name}</option>
@@ -111,6 +114,7 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
           <Field label="Run name">
             <input
               className="input"
+              style={whiteField}
               type="text"
               placeholder="e.g. PTC Discovery"
               value={runName}
@@ -132,6 +136,7 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
                 border: "1px solid var(--neutral-300)",
                 borderRadius: 8,
                 padding: 10,
+                background: "#fff",
               }}
             >
               {industries.length === 0 && (
@@ -149,7 +154,7 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
           <Field label="Territory center (city)">
             <input
               className="input"
-              style={{ maxWidth: 320 }}
+              style={{ ...whiteField, maxWidth: 320 }}
               type="text"
               placeholder="e.g. Cleveland, OH"
               value={city}
@@ -163,7 +168,7 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
           <Field label="Radius (miles)">
             <input
               className="input"
-              style={{ maxWidth: 140 }}
+              style={{ ...whiteField, maxWidth: 140 }}
               type="text"
               inputMode="decimal"
               value={radiusMiles}

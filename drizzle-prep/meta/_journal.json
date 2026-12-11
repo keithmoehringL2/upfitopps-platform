@@ -50,6 +50,13 @@
       "when": 1797000422602,
       "tag": "0006_smart_beast",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797004145679,
+      "tag": "0007_dear_star_brand",
+      "breakpoints": true
     }
   ]
 }

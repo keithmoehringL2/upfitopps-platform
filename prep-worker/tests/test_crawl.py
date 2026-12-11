@@ -96,5 +96,14 @@ check("plan has sitemap locations", "https://acme.com/locations" in plan, True)
 check("plan excludes facebook", "https://facebook.com/acme" not in plan, True)
 check("plan respects cap", len(cr.plan_crawl_urls("https://acme.com/", links, [], km, max_pages=2)), 2)
 
+# --- is_block_page (anti-bot challenge detection) ---
+check("block 403", cr.is_block_page(403, "<html>Forbidden</html>"), True)
+check("block 429", cr.is_block_page(429, ""), True)
+check("block just a moment", cr.is_block_page(200, "<title>Just a moment...</title>"), True)
+check("block enable js cookies", cr.is_block_page(200, "Please enable JavaScript and cookies to continue"), True)
+check("block cf challenge path", cr.is_block_page(200, "<script src='/cdn-cgi/challenge-platform/x'>"), True)
+check("not block normal 200", cr.is_block_page(200, "<h1>Acme Roofing</h1><p>Call 440-555-1212, 12 Main St</p>"), False)
+check("not block mentions cloudflare in copy", cr.is_block_page(200, "<p>We are protected by Cloudflare for security.</p>"), False)
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

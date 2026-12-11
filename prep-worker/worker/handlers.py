@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, contacts, crawl, export, matching, namecheck, priority, search
+from . import cleanup, contacts, crawl, export, matching, namecheck, priority, search, sitecontact
 from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
 from .adapters.ai import STRONG_AI_MODEL
 from .adapters.base import AddressQuery, AiRequest
@@ -270,19 +270,27 @@ def _rescan_days(conn: psycopg.Connection, settings_version_id: Any) -> int:
 
 
 def _fetch_maybe_render(fetcher, renderer, url: str):
-    """Plain fetch; re-fetch rendered when the page comes back JS-thin."""
+    """Plain fetch; re-fetch rendered (real browser runs the page's own JS) when the
+    page comes back JS-thin. Never render to get *past* an anti-bot challenge: if
+    either the plain or rendered page is a block page, return it untouched."""
     fr = fetcher.fetch(url)
+    if crawl.is_block_page(fr.status_code, fr.text):
+        return fr
     if crawl.needs_render(fr.ok, fr.text):
         rr = renderer.fetch(url)
-        if rr.ok and len(rr.text) > len(fr.text):
+        if rr.ok and len(rr.text) > len(fr.text) and not crawl.is_block_page(rr.status_code, rr.text):
             return rr
     return fr
 
 
-def _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer) -> int:
+def _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer) -> tuple[bool, int]:
+    """Returns (blocked, pages_written). blocked=True means an anti-bot challenge
+    blocked the site (nothing stored); the caller keeps Google + flags review."""
     home = _fetch_maybe_render(fetcher, renderer, home_url)
+    if crawl.is_block_page(home.status_code, home.text):
+        return True, 0
     if not home.ok:
-        return 0
+        return False, 0
     base = home.final_url or home_url
     links = crawl.extract_links(home.text, base)
     sitemap = fetcher.fetch(f"https://{domain}/sitemap.xml")
@@ -307,7 +315,7 @@ def _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer) -> int
                 (domain, url, page_type, content_hash, fr.text, fr.rendered),
             )
             written += 1
-    return written
+    return False, written
 
 
 def _provisional_name_match(name: str, text: str) -> bool:
@@ -349,6 +357,7 @@ def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     ]
 
     crawled = 0
+    blocked_domains: set[str] = set()
     for domain in domains:
         fresh = conn.execute(
             "SELECT 1 FROM prep_web_pages WHERE root_domain=%s AND fetched_at >= %s LIMIT 1",
@@ -362,16 +371,40 @@ def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             (run_id, domain),
         ).fetchone()
         home_url = rec["website"] if rec else f"https://{domain}/"
-        _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer)
+        blocked, _ = _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer)
+        if blocked:
+            blocked_domains.add(domain)
         crawled += 1
 
     statused = 0
     with conn.transaction():
+        # Idempotent re-run: clear this run's prior site-blocked review items.
+        conn.execute(
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue='M4' AND payload->>'kind'='site_blocked'",
+            (run_id,),
+        )
         for r in conn.execute(
-            "SELECT id, name, root_domain, phone, street, zip5 FROM prep_source_records WHERE run_id=%s",
+            "SELECT id, distributor_id, name, root_domain, phone, street, zip5 FROM prep_source_records WHERE run_id=%s",
             (run_id,),
         ).fetchall():
             rd = r["root_domain"]
+            # Anti-bot block: can't read the site. Keep Google values, mark blocked,
+            # and flag for a human to glance at it in a normal browser.
+            if rd and rd in blocked_domains:
+                conn.execute(
+                    "UPDATE prep_source_records SET website_status='blocked', contact_source='google' WHERE id=%s",
+                    (r["id"],),
+                )
+                conn.execute(
+                    "INSERT INTO prep_review_items (run_id, distributor_id, queue, payload) VALUES (%s,%s,'M4',%s)",
+                    (run_id, r["distributor_id"], json.dumps({
+                        "kind": "site_blocked", "source_record_id": str(r["id"]),
+                        "record_name": r["name"], "root_domain": rd,
+                        "reason": "site_blocked_antibot",
+                    })),
+                )
+                statused += 1
+                continue
             pages = (
                 conn.execute("SELECT content FROM prep_web_pages WHERE root_domain=%s", (rd,)).fetchall()
                 if rd
@@ -723,6 +756,97 @@ def _dedup_company_contacts(conn: psycopg.Connection, company_id: Any) -> None:
             seen[key] = r["id"]
 
 
+@register("site_contact")
+def site_contact(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """Website-as-source-of-truth for address + phone. For believable sites
+    (verified/name_only), ask AI to pick the site location that corresponds to
+    the Google listing, then overwrite the record's address/phone with it
+    (field-by-field), keeping the original Google values as a guide in
+    google_contact. Flags M4 review per the operator rules (nearest-no-match
+    always; a confident match only when the city differs). Returns records whose
+    address/phone were taken from the website."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    ai = get_ai()
+    anchor_fields = ("street", "unit", "city", "state", "zip5", "phone")
+
+    rows = conn.execute(
+        "SELECT id, distributor_id, name, street, unit, city, state, zip5, phone, "
+        "root_domain, google_contact "
+        "FROM prep_source_records WHERE run_id=%s "
+        "AND website_status IN ('verified','name_only') "
+        "AND root_domain IS NOT NULL AND root_domain <> ''",
+        (run_id,),
+    ).fetchall()
+
+    from_site = 0
+    with conn.transaction():
+        # Idempotent re-run: drop this run's prior site-location review items.
+        conn.execute(
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue='M4' "
+            "AND payload->>'kind'='site_location'",
+            (run_id,),
+        )
+        for r in rows:
+            pages = conn.execute(
+                "SELECT content FROM prep_web_pages WHERE root_domain=%s", (r["root_domain"],)
+            ).fetchall()
+            if not pages:
+                continue
+            text = crawl.extract_text(" ".join((p["content"] or "") for p in pages))
+
+            # Anchor on the ORIGINAL Google values. On a re-run restore them from
+            # the stash so we never anchor on a previous website override.
+            gc = r["google_contact"] or {f: r[f] for f in anchor_fields}
+            anchor = {**{f: gc.get(f) for f in anchor_fields}, "name": r["name"]}
+
+            res = ai.complete(
+                AiRequest(
+                    purpose="site_location",
+                    system=sitecontact.SITE_LOCATION_SYSTEM,
+                    prompt=sitecontact.site_location_prompt(anchor, text),
+                    max_tokens=600,
+                )
+            )
+            conn.execute(
+                "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) VALUES (%s,'site_location',%s,%s,%s)",
+                (run_id, res.model, res.input_tokens + res.output_tokens, json.dumps({"domain": r["root_domain"]})),
+            )
+            decision = sitecontact.decide_site_contact(anchor, _parse_json(res.text))
+            chosen = decision["chosen"]
+
+            # Changing the address invalidates any prior USPS check; address_check
+            # (next stage) recomputes it on the chosen address.
+            conn.execute(
+                "UPDATE prep_source_records SET street=%s, unit=%s, city=%s, state=%s, zip5=%s, phone=%s, "
+                "contact_source=%s, google_contact=%s, address_status=NULL WHERE id=%s",
+                (
+                    chosen["street"] or None, chosen["unit"] or None, chosen["city"] or None,
+                    chosen["state"] or None, chosen["zip5"] or None, chosen["phone"] or None,
+                    decision["source"], json.dumps({f: gc.get(f) for f in anchor_fields}), r["id"],
+                ),
+            )
+            if decision["source"] in (sitecontact.SRC_WEBSITE, sitecontact.SRC_WEBSITE_NEAREST):
+                from_site += 1
+            if decision["flag"]:
+                conn.execute(
+                    "INSERT INTO prep_review_items (run_id, distributor_id, queue, payload) VALUES (%s,%s,'M4',%s)",
+                    (
+                        run_id, r["distributor_id"],
+                        json.dumps({
+                            "kind": "site_location",
+                            "source_record_id": str(r["id"]),
+                            "record_name": r["name"],
+                            "reason": decision["reason"],
+                            "google": {k: gc.get(k) for k in ("street", "city", "state", "zip5", "phone")},
+                            "chosen": {k: chosen.get(k) for k in ("street", "city", "state", "zip5", "phone")},
+                        }),
+                    ),
+                )
+    log.info("site_contact run=%s from_site=%s", run_id, from_site)
+    return from_site
+
+
 @register("assemble_companies")
 def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     """SH-10 within-source dedupe + SH-11 priority + SH-12 unverified: cluster a
@@ -1061,10 +1185,11 @@ def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     return len(comp_rows)
 
 
-# The LS pipeline, in PRD order: discover → verify/crawl the website → contacts →
-# address check → assemble (dedupe + priority) → export.
+# The LS pipeline, in PRD order: discover → verify/crawl the website →
+# website-as-source-of-truth for address/phone → contacts → address check
+# (USPS-standardize the chosen address) → assemble (dedupe + priority) → export.
 _LS_STAGES = (local_search_discovery, clean_up, website_discovery, website_crawl,
-              name_check, extract_contacts, address_check, assemble_companies)
+              name_check, site_contact, extract_contacts, address_check, assemble_companies)
 
 
 @register("local_search")

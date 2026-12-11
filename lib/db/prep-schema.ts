@@ -141,6 +141,11 @@ export const prepSourceRecords = pgTable(
     rdi: text("rdi"), // residential/commercial delivery indicator
     multiUnit: boolean("multi_unit"),
     addressStatus: text("address_status"), // SH-3 check: valid / undeliverable / no_match
+    // Website-as-source-of-truth for address/phone: where the final values came
+    // from (google / website / website_nearest), and the original Google listing
+    // values kept as a guide + audit trail.
+    contactSource: text("contact_source"),
+    googleContact: jsonb("google_contact"),
     status: text("status"),
     ownerId: uuid("owner_id"),
     totalVehicles: integer("total_vehicles"),

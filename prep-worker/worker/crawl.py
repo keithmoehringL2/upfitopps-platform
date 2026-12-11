@@ -177,6 +177,30 @@ def needs_render(ok: bool, text: str, min_text_len: int = 200) -> bool:
     return ok and len(extract_text(text)) < min_text_len
 
 
+# Markers of an anti-bot / Cloudflare interstitial (the "Just a moment…" page).
+# We DETECT these and decline the site (keep Google + flag review) — we never try
+# to get past the challenge.
+_BLOCK_MARKERS = (
+    "just a moment",
+    "cf-chl",
+    "cf-browser-verification",
+    "checking your browser before accessing",
+    "enable javascript and cookies to continue",
+    "attention required! | cloudflare",
+    "/cdn-cgi/challenge-platform",
+)
+
+
+def is_block_page(status_code: int, text: str) -> bool:
+    """True when a fetch returned an anti-bot challenge / access block rather than
+    the real site: a 403/429, or an interstitial carrying a known challenge marker.
+    Such a page must not be stored, rendered-past, or treated as the business site."""
+    if status_code in (403, 429):
+        return True
+    low = (text or "").lower()
+    return any(m in low for m in _BLOCK_MARKERS)
+
+
 def website_status(crawled: bool, name_matches: bool, phone_or_address_on_site: bool) -> str:
     """SH-6. verified = name matches + phone/address on the site; name_only = name
     matches but neither; rejected = name doesn't match; none = no usable crawl."""
