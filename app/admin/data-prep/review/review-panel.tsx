@@ -20,7 +20,72 @@ const QUEUE_LABELS: Record<string, string> = {
 };
 const REASON_CODES = ["confirmed_match", "not_a_match", "keep_separate", "corrected", "excluded", "verified"];
 
-export function ReviewPanel({ distributors }: { distributors: Distributor[] }) {
+type Payload = Record<string, unknown>;
+
+function itemTitle(it: ReviewItem): string {
+  const p = (it.payload ?? {}) as Payload;
+  const kind = p.kind as string | undefined;
+  const reason = p.reason as string | undefined;
+  if (kind === "site_location") {
+    if (reason === "site_diff_city") return "Website address is in a different city than the Google listing";
+    if (reason === "site_nearest_no_match") return "No site location clearly matched the listing — nearest one used";
+    return "Website location differs from the Google listing";
+  }
+  if (kind === "site_blocked") return "Website couldn't be read (blocked) — verify in a browser";
+  if (it.queue === "M1") return "Possible duplicate — two records may be the same company";
+  if (it.queue === "M4") return "Business name / identity needs confirming";
+  if (it.queue === "M5") return "Contact spot-check";
+  return QUEUE_LABELS[it.queue] ?? it.queue;
+}
+
+function fmtAddr(a: unknown): string {
+  if (!a || typeof a !== "object") return "—";
+  const o = a as Record<string, unknown>;
+  const s = (k: string) => (typeof o[k] === "string" ? (o[k] as string) : "");
+  const line1 = [s("street"), s("unit")].filter(Boolean).join(" ");
+  const line2 = [s("city"), s("state"), s("zip5")].filter(Boolean).join(", ");
+  const parts = [line1, line2].filter(Boolean).join(" · ");
+  const phone = s("phone");
+  return [parts, phone].filter(Boolean).join(" — ") || "—";
+}
+
+const detailLabel: React.CSSProperties = { fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4, color: "var(--neutral-600)" };
+
+function ItemDetails({ payload }: { payload: unknown }) {
+  const p = (payload ?? {}) as Payload;
+  // Site-location: show Google listing vs the website value side by side.
+  if (p.google && p.chosen) {
+    return (
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 8, background: "var(--neutral-100, #f5f5f4)" }}>
+          <div style={detailLabel}>Google listing</div>
+          <div style={{ fontSize: 13 }}>{fmtAddr(p.google)}</div>
+        </div>
+        <div style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 8, background: "var(--accent-100, #eef2ff)" }}>
+          <div style={detailLabel}>Website (chosen)</div>
+          <div style={{ fontSize: 13 }}>{fmtAddr(p.chosen)}</div>
+        </div>
+      </div>
+    );
+  }
+  // Otherwise show a few known fields, readably.
+  const rows: [string, string][] = [];
+  if (typeof p.root_domain === "string") rows.push(["Domain", p.root_domain]);
+  if (typeof p.score === "number") rows.push(["Match score", String(p.score)]);
+  if (Array.isArray(p.site_names) && p.site_names.length) rows.push(["Names on site", (p.site_names as unknown[]).join(", ")]);
+  if (p.has_signal === false) rows.push(["Site signal", "no phone/address found on the site"]);
+  if (typeof p.reason === "string") rows.push(["Reason", p.reason]);
+  if (!rows.length) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      {rows.map(([k, v]) => (
+        <div key={k} style={{ fontSize: 13 }}><span style={detailLabel}>{k}:</span> {v}</div>
+      ))}
+    </div>
+  );
+}
+
+export function ReviewPanel({ distributors, tool }: { distributors: Distributor[]; tool?: string }) {
   const [distId, setDistId] = useState<string>("");
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [runId, setRunId] = useState<string>("");
@@ -31,10 +96,10 @@ export function ReviewPanel({ distributors }: { distributors: Distributor[] }) {
 
   useEffect(() => {
     start(async () => {
-      const r = await listRunsAction(distId || undefined);
+      const r = await listRunsAction(distId || undefined, tool);
       setRuns(r); setRunId(""); setItems([]);
     });
-  }, [distId]);
+  }, [distId, tool]);
 
   function loadItems(id: string) {
     setRunId(id); setMsg(null);
@@ -102,9 +167,26 @@ export function ReviewPanel({ distributors }: { distributors: Distributor[] }) {
           <h3 style={{ margin: 0, fontSize: 15 }}>{q} · {QUEUE_LABELS[q]} <span style={{ color: "var(--neutral-600)", fontWeight: 400 }}>({byQueue[q].length})</span></h3>
           {byQueue[q].map((it) => (
             <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
-              <pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap", wordBreak: "break-word", color: "var(--neutral-800)" }}>
-                {JSON.stringify(it.payload, null, 2)}
-              </pre>
+              <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{itemTitle(it)}</div>
+                {it.link && (
+                  <a
+                    href={it.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn"
+                    style={{ fontSize: 13, textDecoration: "none", whiteSpace: "nowrap" }}
+                  >
+                    Open website ↗
+                  </a>
+                )}
+              </div>
+              {typeof (it.payload as Payload)?.record_name === "string" && (
+                <div style={{ fontSize: 13, color: "var(--neutral-800)" }}>
+                  <span style={detailLabel}>Record:</span> {(it.payload as Payload).record_name as string}
+                </div>
+              )}
+              <ItemDetails payload={it.payload} />
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                 <select className="input" value={reasons[it.id] ?? ""} onChange={(e) => setReasons((p) => ({ ...p, [it.id]: e.target.value }))} style={{ fontSize: 13 }}>
                   <option value="">Reason code…</option>

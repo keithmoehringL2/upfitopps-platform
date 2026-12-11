@@ -2,7 +2,7 @@ import { requireAdmin, getCurrentUser } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import { AdminShell } from "../../admin-shell";
 import { DataPrepArea } from "../data-prep-area";
-import { LocalSearchProcessor } from "./local-search-processor";
+import { LocalSearchWorkspace } from "./local-search-workspace";
 
 export default async function LocalSearchProcessorPage() {
   const ctx = await requireAdmin();
@@ -11,7 +11,7 @@ export default async function LocalSearchProcessorPage() {
   return (
     <AdminShell active="data-prep" userName={me?.name ?? me?.email}>
       <DataPrepArea active="local-search">
-        <LocalSearchProcessor distributors={distributors} />
+        <LocalSearchWorkspace distributors={distributors} />
       </DataPrepArea>
     </AdminShell>
   );

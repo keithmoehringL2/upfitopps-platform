@@ -70,14 +70,11 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20, maxWidth: 760 }}>
-      <header>
-        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 600 }}>Local search processor</h1>
-        <p style={{ margin: "6px 0 0", color: "var(--neutral-700)" }}>
-          Discover businesses in a territory via Google Places, then run the full pipeline
-          (clean-up, website + name checks, contacts, address check, dedupe) and export an
-          import-ready file. The worker processes the run in the background.
-        </p>
-      </header>
+      <p style={{ margin: 0, color: "var(--neutral-700)" }}>
+        Discover businesses in a territory via Google Places, then run the full pipeline
+        (clean-up, website + name checks, contacts, address check, dedupe) and export an
+        import-ready file. The worker processes the run in the background.
+      </p>
 
       {error && (
         <div className="tag tag-outline" style={{ color: "var(--color-danger, #b00)", padding: "10px 14px" }}>

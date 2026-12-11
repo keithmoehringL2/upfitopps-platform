@@ -30,22 +30,23 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(url);
 }
 
-export function ExportDashboard({ distributors }: { distributors: Distributor[] }) {
+export function ExportDashboard({ distributors, tool }: { distributors: Distributor[]; tool?: string }) {
   const [distId, setDistId] = useState<string>("");
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [runId, setRunId] = useState<string>("");
   const [dash, setDash] = useState<RunDashboard | null>(null);
   const [minPriority, setMinPriority] = useState<number>(0);
+  const [scope, setScope] = useState<"confirmed" | "review">("confirmed");
   const [preview, setPreview] = useState<{ companies: number; contacts: number } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
   useEffect(() => {
     start(async () => {
-      const r = await listRunsAction(distId || undefined);
+      const r = await listRunsAction(distId || undefined, tool);
       setRuns(r); setRunId(""); setDash(null); setPreview(null);
     });
-  }, [distId]);
+  }, [distId, tool]);
 
   function loadDash(id: string) {
     setRunId(id); setPreview(null); setMsg(null);
@@ -55,7 +56,7 @@ export function ExportDashboard({ distributors }: { distributors: Distributor[] 
     });
   }
 
-  const filter: ExportFilter = { minPriority: minPriority || undefined };
+  const filter: ExportFilter = { minPriority: minPriority || undefined, reviewScope: scope };
 
   function doPreview() {
     start(async () => {
@@ -125,6 +126,19 @@ export function ExportDashboard({ distributors }: { distributors: Distributor[] 
             </div>
           )}
 
+          <section style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <div style={{ flex: "1 1 180px", padding: "12px 16px", borderRadius: 10, border: "1px solid var(--success-300, #bbf7d0)", background: "var(--success-100, #f0fdf4)" }}>
+              <div style={{ fontSize: 13, color: "var(--neutral-700)" }}>Confirmed · ready to export</div>
+              <div style={{ fontSize: 26, fontWeight: 600 }}>{dash.confirmedCount}</div>
+              <div style={{ fontSize: 12, color: "var(--neutral-600)" }}>No open review — export these now</div>
+            </div>
+            <div style={{ flex: "1 1 180px", padding: "12px 16px", borderRadius: 10, border: "1px solid var(--warning-300, #fed7aa)", background: "var(--warning-100, #fff7ed)" }}>
+              <div style={{ fontSize: 13, color: "var(--neutral-700)" }}>Needs review</div>
+              <div style={{ fontSize: 26, fontWeight: 600 }}>{dash.needsReviewCount}</div>
+              <div style={{ fontSize: 12, color: "var(--neutral-600)" }}>Held or flagged — work in Review first</div>
+            </div>
+          </section>
+
           <section style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
             <div>
               <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Records by state</h3>
@@ -178,7 +192,34 @@ export function ExportDashboard({ distributors }: { distributors: Distributor[] 
           )}
 
           <section style={{ display: "flex", flexDirection: "column", gap: 12, padding: "16px 18px", border: "1px solid var(--divider)", borderRadius: 10 }}>
-            <h3 style={{ margin: 0, fontSize: 15 }}>Export ready records (EX-3)</h3>
+            <h3 style={{ margin: 0, fontSize: 15 }}>Export records (EX-3)</h3>
+            <div style={{ display: "flex", gap: 6 }} role="tablist">
+              {([["confirmed", `Confirmed (${dash.confirmedCount})`], ["review", `Needs review (${dash.needsReviewCount})`]] as const).map(([k, label]) => {
+                const active = scope === k;
+                return (
+                  <button
+                    key={k}
+                    role="tab"
+                    aria-selected={active}
+                    className="btn"
+                    onClick={() => { setScope(k); setPreview(null); }}
+                    style={{
+                      padding: "6px 14px", borderRadius: 999,
+                      border: `1px solid ${active ? "var(--accent-500)" : "var(--neutral-300)"}`,
+                      background: active ? "var(--accent-500)" : "#fff",
+                      color: active ? "#fff" : "var(--neutral-800)", fontWeight: active ? 600 : 500,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--neutral-600)" }}>
+              {scope === "confirmed"
+                ? "Confident records with no open review — the quick batch to import."
+                : "Records with an open review item (held or flagged) — isolate and process these separately."}
+            </p>
             <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
               <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
                 Min priority

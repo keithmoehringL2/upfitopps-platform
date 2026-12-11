@@ -66,33 +66,10 @@ export const DATA_PREP_SECTIONS: DataPrepSection[] = [
     ],
     piece: "Later phase",
   },
-  {
-    key: "review",
-    label: "Review panel",
-    href: "/data-prep/review",
-    icon: "ph-clipboard-text",
-    blurb: "Work the review queues: list confirmations, identity/name checks, contact spot-checks and preview errors.",
-    upcoming: [
-      "M2 list confirmations · M4 identity/name",
-      "M5 contact spot-check · M6 preview errors",
-      "Per-queue decisions feed back into a run",
-    ],
-    piece: "Piece 19",
-  },
-  {
-    key: "export",
-    label: "Export",
-    href: "/data-prep/export",
-    icon: "ph-export",
-    blurb: "Download the import-ready companies.csv + contacts.csv for a run, plus the CSV audit export.",
-    upcoming: [
-      "Dashboard of runs with their status + timings",
-      "Standard-format export (companies.csv + contacts.csv)",
-      "CSV audit export (AU-1)",
-    ],
-    piece: "Piece 19",
-  },
 ];
+
+// Review + export are no longer top-level tabs — each tool tab (e.g. Local search)
+// embeds its own Runs & export and Review sections, scoped to that tool's runs.
 
 export const sectionByKey = (key: string): DataPrepSection | undefined =>
   DATA_PREP_SECTIONS.find((s) => s.key === key);

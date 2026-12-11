@@ -14,6 +14,7 @@ import { getPrepDb } from "@/lib/db/prep-client";
 import { company } from "@/lib/db/schema";
 import {
   prepCompanies,
+  prepCompanyLinks,
   prepContacts,
   prepExportBatches,
   prepExportRows,
@@ -41,16 +42,20 @@ export interface RunSummary {
 }
 
 /** Runs for a distributor (newest first), or all recent runs when none given. */
-export async function listRunsAction(distributorId?: string): Promise<RunSummary[]> {
+export async function listRunsAction(distributorId?: string, tool?: string): Promise<RunSummary[]> {
   if (!(await requireL2())) return [];
   const prep = getPrepDb();
+  const conds = [
+    distributorId ? eq(prepRuns.distributorId, distributorId) : undefined,
+    tool ? eq(prepRuns.tool, tool as "client" | "vio" | "merge" | "local_search") : undefined,
+  ].filter(Boolean);
   const rows = await prep
     .select({
       id: prepRuns.id, name: prepRuns.name, tool: prepRuns.tool, status: prepRuns.status,
       startedAt: prepRuns.startedAt, finishedAt: prepRuns.finishedAt,
     })
     .from(prepRuns)
-    .where(distributorId ? eq(prepRuns.distributorId, distributorId) : sql`true`)
+    .where(conds.length ? and(...conds) : sql`true`)
     .orderBy(desc(prepRuns.updatedAt))
     .limit(50);
   return rows.map((r) => ({
@@ -65,6 +70,8 @@ export interface RunDashboard {
   distributorId: string;
   status: string;
   stateCounts: Record<string, number>; // pipeline_state → count
+  confirmedCount: number; // exportable, no open review
+  needsReviewCount: number; // has an open review item (held or flagged)
   reviewOpenByQueue: Record<string, number>;
   sourceRecordCount: number;
   searchRounds: { round: number; searches: number; newPlaceIds: number }[];
@@ -88,6 +95,16 @@ export async function getRunDashboardAction(runId: string): Promise<RunDashboard
     .groupBy(prepCompanies.pipelineState);
   const stateCounts: Record<string, number> = {};
   for (const r of states) stateCounts[r.st] = r.n;
+
+  // Confirmed vs needs-review: exportable (ready) companies with no open review are
+  // confirmed; everything carrying an open review item (held or flagged) needs work.
+  const flagged = await flaggedCompanyIds(runId);
+  const readyRows = await prep
+    .select({ id: prepCompanies.id })
+    .from(prepCompanies)
+    .where(and(eq(prepCompanies.runId, runId), eq(prepCompanies.pipelineState, "ready")));
+  const confirmedCount = readyRows.filter((r) => !flagged.has(r.id)).length;
+  const needsReviewCount = (stateCounts["in_progress"] ?? 0) + readyRows.filter((r) => flagged.has(r.id)).length;
 
   const reviews = await prep
     .select({ q: prepReviewItems.queue, n: sql<number>`count(*)::int` })
@@ -132,6 +149,8 @@ export async function getRunDashboardAction(runId: string): Promise<RunDashboard
     distributorId: run.distributorId,
     status: run.status,
     stateCounts,
+    confirmedCount,
+    needsReviewCount,
     reviewOpenByQueue,
     sourceRecordCount: srCount,
     searchRounds: rounds.map((r) => ({ round: r.round ?? 0, searches: r.searches, newPlaceIds: r.newPlaceIds })),
@@ -152,6 +171,7 @@ export interface ReviewItem {
   queue: string;
   payload: unknown;
   companyIds: string[] | null;
+  link: string | null; // website to open (new tab) to confirm the record
 }
 
 const QUEUE_LABELS: Record<string, string> = {
@@ -222,7 +242,32 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
     .from(prepReviewItems)
     .where(where)
     .orderBy(asc(prepReviewItems.queue));
-  return rows.map((r) => ({ id: r.id, queue: r.queue, payload: r.payload, companyIds: (r.companyIds as string[] | null) }));
+
+  // Resolve a website to open for each item: the flagged source record's website
+  // (or its domain), else a linked company's website.
+  const srIds = [...new Set(rows.map((r) => (r.payload as { source_record_id?: unknown } | null)?.source_record_id).filter((v): v is string => typeof v === "string"))];
+  const compIds = [...new Set(rows.flatMap((r) => (r.companyIds as string[] | null) ?? []))];
+  const srSite = new Map<string, string>();
+  const compSite = new Map<string, string>();
+  if (srIds.length) {
+    for (const s of await prep.select({ id: prepSourceRecords.id, website: prepSourceRecords.website, rootDomain: prepSourceRecords.rootDomain }).from(prepSourceRecords).where(inArray(prepSourceRecords.id, srIds))) {
+      const url = s.website || (s.rootDomain ? `https://${s.rootDomain}` : "");
+      if (url) srSite.set(s.id, url);
+    }
+  }
+  if (compIds.length) {
+    for (const c of await prep.select({ id: prepCompanies.id, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain }).from(prepCompanies).where(inArray(prepCompanies.id, compIds))) {
+      const url = c.website || (c.rootDomain ? `https://${c.rootDomain}` : "");
+      if (url) compSite.set(c.id, url);
+    }
+  }
+
+  return rows.map((r) => {
+    const sr = (r.payload as { source_record_id?: unknown } | null)?.source_record_id;
+    const firstComp = ((r.companyIds as string[] | null) ?? [])[0];
+    const link = (typeof sr === "string" && srSite.get(sr)) || (firstComp && compSite.get(firstComp)) || null;
+    return { id: r.id, queue: r.queue, payload: r.payload, companyIds: (r.companyIds as string[] | null), link };
+  });
 }
 
 /** RV-2/RV-3: resolve a review item with a required reason code, recording a
@@ -274,6 +319,7 @@ export async function holdbackReviewItemAction(itemId: string): Promise<{ ok: tr
 export interface ExportFilter {
   minPriority?: number;
   source?: string;
+  reviewScope?: "confirmed" | "review"; // confirmed = no open review; review = flagged
 }
 
 export interface ExportPreview {
@@ -281,11 +327,42 @@ export interface ExportPreview {
   contacts: number;
 }
 
+// Company ids in a run that have an OPEN review item — listed directly in a review
+// item's company_ids (match review) or via a source record flagged by a
+// site-location / site-blocked / name item (resolved through the company links).
+async function flaggedCompanyIds(runId: string): Promise<Set<string>> {
+  const prep = getPrepDb();
+  const items = await prep
+    .select({ companyIds: prepReviewItems.companyIds, payload: prepReviewItems.payload })
+    .from(prepReviewItems)
+    .where(and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "open")));
+  const companyIds = new Set<string>();
+  const srIds = new Set<string>();
+  for (const it of items) {
+    for (const cid of ((it.companyIds as string[] | null) ?? [])) companyIds.add(cid);
+    const sr = (it.payload as { source_record_id?: unknown } | null)?.source_record_id;
+    if (typeof sr === "string") srIds.add(sr);
+  }
+  if (srIds.size) {
+    const links = await prep
+      .select({ companyId: prepCompanyLinks.companyId })
+      .from(prepCompanyLinks)
+      .where(inArray(prepCompanyLinks.sourceRecordId, [...srIds]));
+    for (const l of links) companyIds.add(l.companyId);
+  }
+  return companyIds;
+}
+
 async function readyCompanies(runId: string, filter: ExportFilter) {
   const prep = getPrepDb();
   const conds = [eq(prepCompanies.runId, runId), inArray(prepCompanies.pipelineState, ["ready", "exported"])];
   if (filter.minPriority) conds.push(sql`${prepCompanies.priorityScore} >= ${filter.minPriority}`);
-  return prep.select().from(prepCompanies).where(and(...conds)).orderBy(asc(prepCompanies.name));
+  const rows = await prep.select().from(prepCompanies).where(and(...conds)).orderBy(asc(prepCompanies.name));
+  if (!filter.reviewScope) return rows;
+  const flagged = await flaggedCompanyIds(runId);
+  return filter.reviewScope === "review"
+    ? rows.filter((r) => flagged.has(r.id))
+    : rows.filter((r) => !flagged.has(r.id));
 }
 
 /** EX-3: preview how many ready records (and contacts) a filter would export. */
@@ -335,9 +412,14 @@ export async function exportRunAction(runId: string, filter: ExportFilter): Prom
     await prep.insert(prepExportRows).values(
       comps.map((c, i) => ({ batchId: batch.id, companyId: c.id, row: companyRows[i] as Record<string, unknown> })),
     );
-    await prep.update(prepCompanies)
-      .set({ pipelineState: "exported", locked: true })
-      .where(and(eq(prepCompanies.runId, runId), eq(prepCompanies.pipelineState, "ready")));
+    // Only flip the companies in THIS export (so a Confirmed-only export doesn't
+    // lock the review-flagged records that weren't part of it).
+    const readyIds = comps.filter((c) => c.pipelineState === "ready").map((c) => c.id);
+    if (readyIds.length) {
+      await prep.update(prepCompanies)
+        .set({ pipelineState: "exported", locked: true })
+        .where(inArray(prepCompanies.id, readyIds));
+    }
   }
   return { companiesCsv, contactsCsv, companies: comps.length, contacts: contactRows.length };
 }
