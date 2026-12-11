@@ -40,6 +40,7 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
 
   // upload state
   const [distributorId, setDistributorId] = useState("");
+  const [runName, setRunName] = useState("");
   const [fileName, setFileName] = useState("");
   const [csvText, setCsvText] = useState("");
 
@@ -76,7 +77,7 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
   function doUpload() {
     setError(null);
     startTransition(async () => {
-      const run = await createClientRunAction(distributorId);
+      const run = await createClientRunAction(distributorId, runName);
       if ("error" in run) return setError(run.error);
       const res = await uploadSourceFileAction({
         runId: run.runId,
@@ -196,6 +197,18 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
                 <option key={d.id} value={d.id}>{d.name}</option>
               ))}
             </select>
+          </Field>
+          <Field label="Import name">
+            <input
+              className="input"
+              type="text"
+              placeholder="e.g. PTC customer data"
+              value={runName}
+              onChange={(e) => setRunName(e.target.value)}
+            />
+            <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>
+              A label to tell this import apart from others (optional).
+            </span>
           </Field>
           <Field label="CSV file">
             <input type="file" accept=".csv,text/csv" onChange={onFile} />

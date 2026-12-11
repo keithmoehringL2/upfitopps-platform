@@ -46,6 +46,7 @@ export const prepRuns = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     distributorId: uuid("distributor_id").notNull(),
     tool: prepToolEnum("tool").notNull(),
+    name: text("name"), // operator-given label, e.g. "PTC customer data" / "PTC Discovery"
     status: prepRunStatusEnum("status").notNull().default("pending"),
     selectedIndustries: jsonb("selected_industries"), // string[]
     centerLat: doublePrecision("center_lat"), // local search

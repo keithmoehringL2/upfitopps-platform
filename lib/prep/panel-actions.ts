@@ -33,6 +33,7 @@ async function requireL2(): Promise<boolean> {
 
 export interface RunSummary {
   id: string;
+  name: string | null;
   tool: string;
   status: string;
   startedAt: string | null;
@@ -45,7 +46,7 @@ export async function listRunsAction(distributorId?: string): Promise<RunSummary
   const prep = getPrepDb();
   const rows = await prep
     .select({
-      id: prepRuns.id, tool: prepRuns.tool, status: prepRuns.status,
+      id: prepRuns.id, name: prepRuns.name, tool: prepRuns.tool, status: prepRuns.status,
       startedAt: prepRuns.startedAt, finishedAt: prepRuns.finishedAt,
     })
     .from(prepRuns)
@@ -53,7 +54,7 @@ export async function listRunsAction(distributorId?: string): Promise<RunSummary
     .orderBy(desc(prepRuns.updatedAt))
     .limit(50);
   return rows.map((r) => ({
-    id: r.id, tool: r.tool, status: r.status,
+    id: r.id, name: r.name ?? null, tool: r.tool, status: r.status,
     startedAt: r.startedAt ? r.startedAt.toISOString() : null,
     finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
   }));

@@ -17,9 +17,12 @@ import { getDb } from "@/lib/db/client";
 import { getPrepDb } from "@/lib/db/prep-client";
 import { user } from "@/lib/db/schema";
 import {
+  prepIndustries,
+  prepJobs,
   prepMappingTemplates,
   prepRawRows,
   prepRuns,
+  prepSettingsVersions,
   prepSourceFiles,
 } from "@/lib/db/prep-schema";
 import { parseCsv } from "@/lib/import/csv";
@@ -54,14 +57,97 @@ export async function listRepsAction(distributorId: string): Promise<Rep[]> {
 }
 
 /** Create a client-processor run (pending). Returns its id. */
-export async function createClientRunAction(distributorId: string): Promise<{ runId: string } | { error: string }> {
+export async function createClientRunAction(
+  distributorId: string,
+  name?: string,
+): Promise<{ runId: string } | { error: string }> {
   if (!(await requireL2())) return { error: "not_authorized" };
   const me = await getCurrentUser();
   const prep = getPrepDb();
   const [run] = await prep
     .insert(prepRuns)
-    .values({ distributorId, tool: "client", status: "pending", startedBy: me?.id ?? null, startedAt: new Date() })
+    .values({
+      distributorId,
+      tool: "client",
+      name: name?.trim() || null,
+      status: "pending",
+      startedBy: me?.id ?? null,
+      startedAt: new Date(),
+    })
     .returning({ id: prepRuns.id });
+  return { runId: run.id };
+}
+
+/** The seeded industry list (latest settings version) for the LS launcher. */
+export async function listIndustriesAction(): Promise<string[]> {
+  if (!(await requireL2())) return [];
+  const prep = getPrepDb();
+  const [sv] = await prep
+    .select({ id: prepSettingsVersions.id })
+    .from(prepSettingsVersions)
+    .orderBy(desc(prepSettingsVersions.version))
+    .limit(1);
+  if (!sv) return [];
+  const rows = await prep
+    .select({ name: prepIndustries.name })
+    .from(prepIndustries)
+    .where(eq(prepIndustries.settingsVersionId, sv.id))
+    .orderBy(prepIndustries.name);
+  return rows.map((r) => r.name);
+}
+
+export interface LocalSearchRunInput {
+  distributorId: string;
+  name?: string;
+  industries: string[];
+  centerLat: number;
+  centerLng: number;
+  radiusMeters: number;
+}
+
+/**
+ * Create a local-search run and enqueue the `local_search` job for the worker.
+ * The worker (polling prep_jobs) picks it up and runs the full staged pipeline.
+ */
+export async function createLocalSearchRunAction(
+  input: LocalSearchRunInput,
+): Promise<{ runId: string } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  if (!input.industries.length) return { error: "no_industries" };
+  if (!Number.isFinite(input.centerLat) || !Number.isFinite(input.centerLng)) return { error: "bad_center" };
+  if (!(input.radiusMeters > 0)) return { error: "bad_radius" };
+  const me = await getCurrentUser();
+  const prep = getPrepDb();
+  const [sv] = await prep
+    .select({ id: prepSettingsVersions.id })
+    .from(prepSettingsVersions)
+    .orderBy(desc(prepSettingsVersions.version))
+    .limit(1);
+
+  const [run] = await prep
+    .insert(prepRuns)
+    .values({
+      distributorId: input.distributorId,
+      tool: "local_search",
+      name: input.name?.trim() || null,
+      status: "pending",
+      selectedIndustries: input.industries,
+      centerLat: input.centerLat,
+      centerLng: input.centerLng,
+      radiusMeters: Math.round(input.radiusMeters),
+      settingsVersionId: sv?.id ?? null,
+      startedBy: me?.id ?? null,
+      startedAt: new Date(),
+    })
+    .returning({ id: prepRuns.id });
+
+  await prep.insert(prepJobs).values({
+    runId: run.id,
+    stage: "local_search",
+    status: "pending",
+    payload: { run_id: run.id },
+  });
+
   return { runId: run.id };
 }
 

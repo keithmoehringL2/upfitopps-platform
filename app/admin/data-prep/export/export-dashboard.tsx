@@ -107,7 +107,7 @@ export function ExportDashboard({ distributors }: { distributors: Distributor[] 
             <option value="">Select a run…</option>
             {runs.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.tool} · {r.status} · {r.startedAt ? new Date(r.startedAt).toLocaleString() : "—"}
+                {r.name ? `${r.name} · ` : ""}{r.tool} · {r.status} · {r.startedAt ? new Date(r.startedAt).toLocaleString() : "—"}
               </option>
             ))}
           </select>

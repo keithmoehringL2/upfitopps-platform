@@ -84,7 +84,7 @@ export function ReviewPanel({ distributors }: { distributors: Distributor[] }) {
           <select className="input" value={runId} onChange={(e) => e.target.value && loadItems(e.target.value)}>
             <option value="">Select a run…</option>
             {runs.map((r) => (
-              <option key={r.id} value={r.id}>{r.tool} · {r.status} · {r.startedAt ? new Date(r.startedAt).toLocaleString() : "—"}</option>
+              <option key={r.id} value={r.id}>{r.name ? `${r.name} · ` : ""}{r.tool} · {r.status} · {r.startedAt ? new Date(r.startedAt).toLocaleString() : "—"}</option>
             ))}
           </select>
         </label>
