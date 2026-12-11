@@ -77,6 +77,7 @@ function fmtAddr(a: unknown): string {
 }
 
 const detailLabel: React.CSSProperties = { fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4, color: "var(--neutral-600)" };
+const contactsHeading: React.CSSProperties = { fontSize: 13, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.6, color: "var(--accent-700, #4338ca)", borderBottom: "2px solid var(--accent-200, #c7d2fe)", paddingBottom: 3, marginTop: 2 };
 
 function ItemDetails({ payload }: { payload: unknown }) {
   const p = (payload ?? {}) as Payload;
@@ -121,12 +122,18 @@ function InlineField({ value, onChange, placeholder, style }: { value: string; o
 
 interface DraftContact { id: string | null; firstName: string; lastName: string; title: string; dm: boolean; key: string }
 
-// The Contact spot-check card as one editable "form": company name + website on
-// top, the address block, then every contact (first/last/title + decision-maker),
-// all inline-editable. Resolve commits the whole card (company + contacts) to the
-// records; Exclude holds it back; Skip defers. Reason code sits left of Resolve.
-function SpotCheckCard({ item, onReload }: { item: ReviewItem; onReload: () => void }) {
+// One editable "form" card used for the Contact spot-check (M5) and the
+// Identity & name / blocked-site (M4) queues: company name + website on top, the
+// address block (street/city/state/zip on one row) + phone/email, then every
+// contact (first/last/title + decision-maker), all inline-editable. For M4 a
+// context banner shows why it's flagged, plus a Google-vs-website compare and
+// quick-fill when present. Resolve commits the whole card (company + contacts) to
+// the records; Exclude holds it back; Skip defers. Reason code sits left of Resolve.
+function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => void }) {
   const c = item.company;
+  const p = (item.payload ?? {}) as Payload;
+  const showContext = item.queue !== "M5"; // M5 (spot-check) has no meaningful flag reason
+  const hasCompare = Boolean(p.google) && Boolean(p.chosen);
   const [co, setCo] = useState(() => ({
     name: c?.name ?? "", website: c?.website ?? "", address: c?.address ?? "",
     city: c?.city ?? "", state: c?.state ?? "", zip5: c?.zip5 ?? "",
@@ -143,6 +150,11 @@ function SpotCheckCard({ item, onReload }: { item: ReviewItem; onReload: () => v
   const nextKey = useRef(0);
 
   const setField = (f: keyof typeof co, v: string) => setCo((p) => ({ ...p, [f]: v }));
+  function fillFrom(src: unknown) {
+    const o = (src ?? {}) as Record<string, string>;
+    const addr = [o.street, o.unit].filter(Boolean).join(" ");
+    setCo((prev) => ({ ...prev, address: addr || prev.address, city: o.city ?? prev.city, state: o.state ?? prev.state, zip5: o.zip5 ?? prev.zip5, phone: o.phone ?? prev.phone }));
+  }
   const patch = (key: string, p: Partial<DraftContact>) => setContacts((cur) => cur.map((x) => (x.key === key ? { ...x, ...p } : x)));
   function removeRow(x: DraftContact) {
     if (x.id) setRemoved((r) => [...r, x.id!]);
@@ -169,6 +181,12 @@ function SpotCheckCard({ item, onReload }: { item: ReviewItem; onReload: () => v
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
+      {showContext && (
+        <div style={{ fontSize: 13, fontWeight: 600, color: "var(--warning-800, #92400e)", background: "var(--warning-100, #fef3c7)", padding: "6px 10px", borderRadius: 8 }}>
+          {itemTitle(item)}
+        </div>
+      )}
+
       <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
         <InlineField value={co.name} onChange={(v) => setField("name", v)} placeholder="Company name" style={{ fontSize: 18, fontWeight: 600, flex: "1 1 240px" }} />
         <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
@@ -179,8 +197,17 @@ function SpotCheckCard({ item, onReload }: { item: ReviewItem; onReload: () => v
         </div>
       </div>
 
-      <InlineField value={co.address} onChange={(v) => setField("address", v)} placeholder="Street" style={{ fontSize: 13 }} />
-      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 6 }}>
+      {hasCompare && <ItemDetails payload={item.payload} />}
+      {hasCompare && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
+          <span style={detailLabel}>Fill from:</span>
+          <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.google)} disabled={pending}>Google listing</button>
+          <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.chosen)} disabled={pending}>Website</button>
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "2.2fr 1.3fr 0.7fr 0.9fr", gap: 6 }}>
+        <InlineField value={co.address} onChange={(v) => setField("address", v)} placeholder="Street" style={{ fontSize: 13 }} />
         <InlineField value={co.city} onChange={(v) => setField("city", v)} placeholder="City" style={{ fontSize: 13 }} />
         <InlineField value={co.state} onChange={(v) => setField("state", v)} placeholder="State" style={{ fontSize: 13 }} />
         <InlineField value={co.zip5} onChange={(v) => setField("zip5", v)} placeholder="ZIP" style={{ fontSize: 13 }} />
@@ -190,8 +217,8 @@ function SpotCheckCard({ item, onReload }: { item: ReviewItem; onReload: () => v
         <InlineField value={co.email} onChange={(v) => setField("email", v)} placeholder="Email" style={{ fontSize: 13 }} />
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <div style={detailLabel}>Contacts</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={contactsHeading}>Contacts</div>
         {contacts.length === 0 && <div style={{ fontSize: 13, color: "var(--neutral-600)" }}>No contacts. Add one if you found a real person.</div>}
         {contacts.map((x) => (
           <div key={x.key} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.4fr auto auto", gap: 6, alignItems: "center" }}>
@@ -382,8 +409,8 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       {Object.keys(byQueue).sort().map((q) => (
         <section key={q} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <h3 style={{ margin: 0, fontSize: 15 }}>{q} · {QUEUE_LABELS[q]} <span style={{ color: "var(--neutral-600)", fontWeight: 400 }}>({byQueue[q].length})</span></h3>
-          {byQueue[q].map((it) => it.queue === "M5" ? (
-            <SpotCheckCard key={it.id} item={it} onReload={reloadItems} />
+          {byQueue[q].map((it) => it.queue === "M5" || it.queue === "M4" ? (
+            <ReviewFormCard key={it.id} item={it} onReload={reloadItems} />
           ) : (
             <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
               <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
