@@ -15,6 +15,39 @@ _LEVELS = ["historical", "unclear", "current"]
 
 DECISION_ROLES = {"owner", "executive", "fleet_or_operations", "purchasing"}
 
+# A review/testimonial author is not a company contact. The AI is told to omit
+# them and to tag any it is unsure about as role_category "customer_or_reviewer";
+# this is the deterministic backstop for names that still slip through.
+_REVIEWER_ROLES = {"customer", "reviewer", "testimonial", "customer_or_reviewer", "client"}
+# Generic words that mark a placeholder/testimonial "name" rather than a person.
+_NONPERSON_WORDS = {
+    "homeowner", "home", "owner", "customer", "client", "reviewer", "review",
+    "resident", "anonymous", "verified", "buyer", "user", "guest", "member",
+    "testimonial", "local", "satisfied", "happy", "google", "yelp", "facebook",
+}
+
+
+def is_reviewer_person(p: dict) -> bool:
+    """True when a "person" is really a review/testimonial author — by the AI's
+    role tag, or because the only name words are generic placeholders
+    ("Local Homeowner", "Satisfied Customer", "Anonymous")."""
+    role = (p.get("role_category") or "").strip().lower()
+    if role in _REVIEWER_ROLES:
+        return True
+    words = [w for w in (
+        (p.get("first_name") or "").split() + (p.get("last_name") or "").split()
+    )]
+    norm = [re.sub(r"[^a-z]", "", w.lower()) for w in words]
+    norm = [w for w in norm if w]
+    if norm and all(w in _NONPERSON_WORDS for w in norm):
+        return True
+    return False
+
+
+def drop_reviewer_names(people: list[dict]) -> list[dict]:
+    """Remove review/testimonial authors from an extracted people list."""
+    return [p for p in people if not is_reviewer_person(p)]
+
 _COPYRIGHT_YEAR = re.compile(
     r"(?:©|&copy;|copyright)[^0-9]{0,15}((?:19|20)\d{2})(?:\s*[-–—]\s*((?:19|20)\d{2}))?",
     re.IGNORECASE,

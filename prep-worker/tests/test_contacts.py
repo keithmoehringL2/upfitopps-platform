@@ -64,5 +64,20 @@ m2 = ct.merge_people([
 check("merge name case-insensitive", len(m2), 1)
 check("merge name fills phone", m2[0]["phone"], "216")
 
+# --- reviewer / testimonial filtering ---
+check("reviewer by role", ct.is_reviewer_person({"first_name": "Bob", "last_name": "Smith", "role_category": "customer"}), True)
+check("reviewer by role variant", ct.is_reviewer_person({"first_name": "Bob", "role_category": "customer_or_reviewer"}), True)
+check("reviewer generic name", ct.is_reviewer_person({"first_name": "Local", "last_name": "Homeowner"}), True)
+check("reviewer satisfied customer", ct.is_reviewer_person({"first_name": "Satisfied", "last_name": "Customer"}), True)
+check("real owner kept", ct.is_reviewer_person({"first_name": "Shawn", "last_name": "Stypa", "role_category": "owner"}), False)
+check("real staff no role kept", ct.is_reviewer_person({"first_name": "Jane", "last_name": "Doe"}), False)
+check("homeowner surname real first kept", ct.is_reviewer_person({"first_name": "Dave", "last_name": "Homeowner"}), False)
+dropped = ct.drop_reviewer_names([
+    {"first_name": "Shawn", "last_name": "Stypa", "role_category": "owner"},
+    {"first_name": "Local", "last_name": "Homeowner"},
+    {"first_name": "Jane", "last_name": "Buyer", "role_category": "reviewer"},
+])
+check("drop_reviewer_names keeps staff", [p["first_name"] for p in dropped], ["Shawn"])
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

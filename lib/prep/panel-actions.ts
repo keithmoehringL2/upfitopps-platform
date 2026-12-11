@@ -166,12 +166,37 @@ export async function getRunDashboardAction(runId: string): Promise<RunDashboard
   };
 }
 
+export interface ReviewCompany {
+  id: string;
+  name: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  zip5: string | null;
+  phone: string | null;
+}
+export type ReviewCompanyField = "name" | "address" | "city" | "state" | "zip5" | "phone";
+
+export interface ReviewContact {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  title: string | null;
+  email: string | null;
+  phone: string | null;
+  roleCategory: string | null;
+  currentStatus: string | null;
+  isSuggestedDecisionMaker: boolean;
+}
+
 export interface ReviewItem {
   id: string;
   queue: string;
   payload: unknown;
   companyIds: string[] | null;
   link: string | null; // website to open (new tab) to confirm the record
+  company: ReviewCompany | null; // the company this item concerns, editable inline
+  contacts: ReviewContact[]; // the company's contacts (for the M5 spot-check)
 }
 
 const QUEUE_LABELS: Record<string, string> = {
@@ -243,31 +268,190 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
     .where(where)
     .orderBy(asc(prepReviewItems.queue));
 
-  // Resolve a website to open for each item: the flagged source record's website
-  // (or its domain), else a linked company's website.
+  // For each item resolve (a) the website to open and (b) the company it concerns
+  // (so the operator can edit its fields inline). A flagged source record maps to a
+  // company via the company links; a match-review item lists its company_ids.
   const srIds = [...new Set(rows.map((r) => (r.payload as { source_record_id?: unknown } | null)?.source_record_id).filter((v): v is string => typeof v === "string"))];
-  const compIds = [...new Set(rows.flatMap((r) => (r.companyIds as string[] | null) ?? []))];
   const srSite = new Map<string, string>();
-  const compSite = new Map<string, string>();
+  const srToCompany = new Map<string, string>();
   if (srIds.length) {
     for (const s of await prep.select({ id: prepSourceRecords.id, website: prepSourceRecords.website, rootDomain: prepSourceRecords.rootDomain }).from(prepSourceRecords).where(inArray(prepSourceRecords.id, srIds))) {
       const url = s.website || (s.rootDomain ? `https://${s.rootDomain}` : "");
       if (url) srSite.set(s.id, url);
     }
+    for (const l of await prep.select({ companyId: prepCompanyLinks.companyId, sourceRecordId: prepCompanyLinks.sourceRecordId }).from(prepCompanyLinks).where(inArray(prepCompanyLinks.sourceRecordId, srIds))) {
+      if (!srToCompany.has(l.sourceRecordId)) srToCompany.set(l.sourceRecordId, l.companyId);
+    }
   }
+  const compIds = [...new Set([
+    ...rows.flatMap((r) => (r.companyIds as string[] | null) ?? []),
+    ...srToCompany.values(),
+  ])];
+  const compMap = new Map<string, ReviewCompany & { website: string | null; rootDomain: string | null }>();
+  const contactsByCompany = new Map<string, ReviewContact[]>();
   if (compIds.length) {
-    for (const c of await prep.select({ id: prepCompanies.id, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain }).from(prepCompanies).where(inArray(prepCompanies.id, compIds))) {
-      const url = c.website || (c.rootDomain ? `https://${c.rootDomain}` : "");
-      if (url) compSite.set(c.id, url);
+    for (const c of await prep
+      .select({ id: prepCompanies.id, name: prepCompanies.name, address: prepCompanies.address, city: prepCompanies.city, state: prepCompanies.state, zip5: prepCompanies.zip5, phone: prepCompanies.phone, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain })
+      .from(prepCompanies).where(inArray(prepCompanies.id, compIds))) {
+      compMap.set(c.id, c);
+    }
+    for (const k of await prep
+      .select({ id: prepContacts.id, companyId: prepContacts.companyId, firstName: prepContacts.firstName, lastName: prepContacts.lastName, title: prepContacts.title, email: prepContacts.email, phone: prepContacts.phone, roleCategory: prepContacts.roleCategory, currentStatus: prepContacts.currentStatus, isSuggestedDecisionMaker: prepContacts.isSuggestedDecisionMaker })
+      .from(prepContacts)
+      .where(inArray(prepContacts.companyId, compIds))
+      .orderBy(desc(prepContacts.isSuggestedDecisionMaker), asc(prepContacts.lastName))) {
+      const cid = k.companyId as string;
+      const arr = contactsByCompany.get(cid) ?? [];
+      arr.push({ id: k.id, firstName: k.firstName, lastName: k.lastName, title: k.title, email: k.email, phone: k.phone, roleCategory: k.roleCategory, currentStatus: k.currentStatus, isSuggestedDecisionMaker: k.isSuggestedDecisionMaker });
+      contactsByCompany.set(cid, arr);
     }
   }
 
   return rows.map((r) => {
     const sr = (r.payload as { source_record_id?: unknown } | null)?.source_record_id;
-    const firstComp = ((r.companyIds as string[] | null) ?? [])[0];
-    const link = (typeof sr === "string" && srSite.get(sr)) || (firstComp && compSite.get(firstComp)) || null;
-    return { id: r.id, queue: r.queue, payload: r.payload, companyIds: (r.companyIds as string[] | null), link };
+    const srId = typeof sr === "string" ? sr : undefined;
+    const companyId = (srId && srToCompany.get(srId)) || ((r.companyIds as string[] | null) ?? [])[0] || undefined;
+    const c = companyId ? compMap.get(companyId) : undefined;
+    const link = (srId && srSite.get(srId)) || (c && (c.website || (c.rootDomain ? `https://${c.rootDomain}` : ""))) || null;
+    const company: ReviewCompany | null = c
+      ? { id: c.id, name: c.name, address: c.address, city: c.city, state: c.state, zip5: c.zip5, phone: c.phone }
+      : null;
+    const contacts = companyId ? (contactsByCompany.get(companyId) ?? []) : [];
+    return { id: r.id, queue: r.queue, payload: r.payload, companyIds: (r.companyIds as string[] | null), link, company, contacts };
   });
+}
+
+/** Operator correction (RV): overwrite a company's contact fields from the review
+ * panel — e.g. after verifying a blocked site by hand, or settling a site-vs-Google
+ * difference. Records a `correction` decision per changed field. */
+export async function updateCompanyFieldsAction(
+  companyId: string,
+  fields: Partial<Record<ReviewCompanyField, string>>,
+): Promise<{ ok: true; company: ReviewCompany } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  const prep = getPrepDb();
+  const me = await getCurrentUser();
+  const current = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
+  if (!current) return { error: "company_not_found" };
+
+  const allowed: ReviewCompanyField[] = ["name", "address", "city", "state", "zip5", "phone"];
+  const changed: { field: ReviewCompanyField; value: string }[] = [];
+  const update: Record<string, string> = {};
+  for (const f of allowed) {
+    if (f in fields) {
+      const v = (fields[f] ?? "").trim();
+      if (v !== ((current as Record<string, unknown>)[f] ?? "")) {
+        update[f] = v;
+        changed.push({ field: f, value: v });
+      }
+    }
+  }
+  if (!changed.length) {
+    return { ok: true, company: { id: current.id, name: current.name, address: current.address, city: current.city, state: current.state, zip5: current.zip5, phone: current.phone } };
+  }
+
+  await prep.update(prepCompanies).set({ ...update, updatedAt: new Date() }).where(eq(prepCompanies.id, companyId));
+  await prep.insert(prepDecisions).values(
+    changed.map((c) => ({
+      distributorId: current.distributorId,
+      type: "correction" as const,
+      subjectIds: [companyId],
+      field: c.field,
+      value: c.value,
+      reasonCode: "manual_edit",
+      decidedBy: me?.id ?? null,
+    })),
+  );
+  const after = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
+  return { ok: true, company: { id: after.id, name: after.name, address: after.address, city: after.city, state: after.state, zip5: after.zip5, phone: after.phone } };
+}
+
+export interface ReviewContactInput {
+  firstName?: string;
+  lastName?: string;
+  title?: string;
+  email?: string;
+  phone?: string;
+  isSuggestedDecisionMaker?: boolean;
+}
+
+function toReviewContact(k: Record<string, unknown>): ReviewContact {
+  return {
+    id: k.id as string,
+    firstName: (k.firstName ?? null) as string | null,
+    lastName: (k.lastName ?? null) as string | null,
+    title: (k.title ?? null) as string | null,
+    email: (k.email ?? null) as string | null,
+    phone: (k.phone ?? null) as string | null,
+    roleCategory: (k.roleCategory ?? null) as string | null,
+    currentStatus: (k.currentStatus ?? null) as string | null,
+    isSuggestedDecisionMaker: Boolean(k.isSuggestedDecisionMaker),
+  };
+}
+
+/** Operator edit of a single contact in the spot-check (name, title, email,
+ * phone, decision-maker flag). */
+export async function updateContactAction(contactId: string, input: ReviewContactInput): Promise<{ ok: true; contact: ReviewContact } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  const prep = getPrepDb();
+  const cur = (await prep.select().from(prepContacts).where(eq(prepContacts.id, contactId)).limit(1))[0];
+  if (!cur) return { error: "contact_not_found" };
+  const set: Record<string, unknown> = {};
+  if ("firstName" in input) set.firstName = (input.firstName ?? "").trim() || null;
+  if ("lastName" in input) set.lastName = (input.lastName ?? "").trim() || null;
+  if ("title" in input) set.title = (input.title ?? "").trim() || null;
+  if ("email" in input) set.email = (input.email ?? "").trim() || null;
+  if ("phone" in input) set.phone = (input.phone ?? "").trim() || null;
+  if ("isSuggestedDecisionMaker" in input) set.isSuggestedDecisionMaker = Boolean(input.isSuggestedDecisionMaker);
+  if (Object.keys(set).length) await prep.update(prepContacts).set(set).where(eq(prepContacts.id, contactId));
+  const after = (await prep.select().from(prepContacts).where(eq(prepContacts.id, contactId)).limit(1))[0];
+  return { ok: true, contact: toReviewContact(after as unknown as Record<string, unknown>) };
+}
+
+/** Add a contact to a company from the review panel. */
+export async function addContactAction(companyId: string, input: ReviewContactInput): Promise<{ ok: true; contact: ReviewContact } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  const prep = getPrepDb();
+  const co = (await prep.select({ id: prepCompanies.id }).from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
+  if (!co) return { error: "company_not_found" };
+  const [row] = await prep.insert(prepContacts).values({
+    companyId,
+    firstName: (input.firstName ?? "").trim() || null,
+    lastName: (input.lastName ?? "").trim() || null,
+    title: (input.title ?? "").trim() || null,
+    email: (input.email ?? "").trim() || null,
+    phone: (input.phone ?? "").trim() || null,
+    source: "manual",
+    isSuggestedDecisionMaker: Boolean(input.isSuggestedDecisionMaker),
+  }).returning();
+  return { ok: true, contact: toReviewContact(row as unknown as Record<string, unknown>) };
+}
+
+/** Remove a contact from consideration (e.g. a testimonial/review name the scrape
+ * picked up). Records an `exclude` decision for the audit trail, then deletes it. */
+export async function deleteContactAction(contactId: string): Promise<{ ok: true } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  const prep = getPrepDb();
+  const me = await getCurrentUser();
+  const cur = (await prep.select().from(prepContacts).where(eq(prepContacts.id, contactId)).limit(1))[0];
+  if (!cur) return { error: "contact_not_found" };
+  const companyId = cur.companyId as string | null;
+  if (companyId) {
+    const co = (await prep.select({ distributorId: prepCompanies.distributorId }).from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
+    if (co) {
+      await prep.insert(prepDecisions).values({
+        distributorId: co.distributorId,
+        type: "exclude" as const,
+        subjectIds: [companyId],
+        field: "contact",
+        value: [cur.firstName, cur.lastName].filter(Boolean).join(" ") || cur.email || "(unnamed)",
+        reasonCode: "removed_from_review",
+        decidedBy: me?.id ?? null,
+      });
+    }
+  }
+  await prep.delete(prepContacts).where(eq(prepContacts.id, contactId));
+  return { ok: true };
 }
 
 /** RV-2/RV-3: resolve a review item with a required reason code, recording a

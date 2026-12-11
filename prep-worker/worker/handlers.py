@@ -579,17 +579,23 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     return assessed
 
 
-_PASS_A_SYSTEM = "You extract people, services, locations and areas served from a business website. Answer only with JSON."
-_PASS_B_SYSTEM = "You extract people from a commercial business's website and judge current vs historical. Answer only with JSON."
+_PASS_A_SYSTEM = ("You extract the business's own people (owners, staff, team, leadership, contacts) "
+                  "from its website. NEVER include customers, clients, reviewers, or testimonial/review "
+                  "authors — people quoted praising the business are not contacts. Answer only with JSON.")
+_PASS_B_SYSTEM = ("You extract a commercial business's own people from its website and judge current vs "
+                  "historical. NEVER include customers, reviewers, or testimonial authors. Answer only with JSON.")
 
 
 def _pass_a_prompt(name: str, text: str) -> str:
     return (
         f"Company: {name}.\nWebsite text (truncated):\n{text[:6000]}\n\n"
         'Return ONLY JSON {"people":[{"first_name":"","last_name":"","title_as_written":"",'
-        '"role_category":"owner|executive|fleet_or_operations|purchasing|office|sales|technician|other",'
+        '"role_category":"owner|executive|fleet_or_operations|purchasing|office|sales|technician|customer_or_reviewer|other",'
         '"current_status":"current|historical|unclear","email":"","phone":"",'
         '"evidence_quote":"<=25 words","evidence_url":""}],"services":[],"locations":[],"areas_served":[]}. '
+        "Only the business's OWN people (owner/staff/team/leadership/contacts). Do NOT list customers, "
+        "clients, reviewers, or anyone named in a testimonial or review; if a name appears only in a "
+        'review/testimonial, omit it (or tag role_category "customer_or_reviewer"). '
         "Never invent a person who is not named. Return [] for people if none are named."
     )
 
@@ -606,7 +612,9 @@ def _pass_b_prompt(name: str, city: str, state: str, run_date: str, text: str) -
         'Rules: "historical" = past tense, a founder of an earlier era, retired, deceased, or '
         'having handed the business on. "current" = on a team/staff/contact page, or a present-tense '
         "title with no historical signal. A founder can also be current. If the only mention is in a "
-        'company-history paragraph, use "unclear". Never infer a person who isn\'t named. Return [] if none.'
+        'company-history paragraph, use "unclear". Do NOT list customers, clients, reviewers, or people '
+        "named in testimonials/reviews — they are not the business's people. "
+        "Never infer a person who isn't named. Return [] if none."
     )
 
 
@@ -666,6 +674,7 @@ def extract_contacts(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                     people_b = (_parse_json(b.text) or {}).get("people")
                     if people_b:
                         people = people_b
+                people = contacts.drop_reviewer_names(people)  # SH-9: no testimonial/review authors
                 newest = contacts.newest_copyright_year(text)
                 people = contacts.apply_copyright_downgrade(people, newest, run_year)
                 domain_people[rd] = contacts.merge_people(people)
