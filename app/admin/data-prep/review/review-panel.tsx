@@ -1,18 +1,15 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition, type CSSProperties } from "react";
 
 import {
-  addContactAction,
-  deleteContactAction,
+  commitSpotCheckAction,
   ensureContactSpotCheckAction,
   listReviewItemsAction,
   listRunsAction,
   resolveReviewItemAction,
   updateCompanyFieldsAction,
-  updateContactAction,
   type ReviewCompanyField,
-  type ReviewContact,
   type ReviewItem,
   type RunSummary,
 } from "@/lib/prep/panel-actions";
@@ -115,88 +112,119 @@ function ItemDetails({ payload }: { payload: unknown }) {
   );
 }
 
-const CONTACT_FIELDS: [keyof ReviewContact, string][] = [
-  ["firstName", "First"], ["lastName", "Last"], ["title", "Title"], ["email", "Email"], ["phone", "Phone"],
-];
+// Inline-edit field: shows as plain text, becomes an input on hover/focus. Value
+// lives in local card state; nothing is written until Resolve. (`.ie` styles are
+// injected once at the panel root.)
+function InlineField({ value, onChange, placeholder, style }: { value: string; onChange: (v: string) => void; placeholder?: string; style?: CSSProperties }) {
+  return <input className="ie" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} style={style} />;
+}
 
-// Editable contact list for the M5 spot-check: fix a name/title, toggle
-// decision-maker, remove a testimonial/review name, or add a missing person.
-function ContactsEditor({ companyId, initial }: { companyId: string | null; initial: ReviewContact[] }) {
-  const [list, setList] = useState<ReviewContact[]>(initial);
-  const [drafts, setDrafts] = useState<Record<string, Partial<Record<keyof ReviewContact, string>>>>({});
-  const [savedId, setSavedId] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+interface DraftContact { id: string | null; firstName: string; lastName: string; title: string; dm: boolean; key: string }
+
+// The Contact spot-check card as one editable "form": company name + website on
+// top, the address block, then every contact (first/last/title + decision-maker),
+// all inline-editable. Resolve commits the whole card (company + contacts) to the
+// records; Exclude holds it back; Skip defers. Reason code sits left of Resolve.
+function SpotCheckCard({ item, onReload }: { item: ReviewItem; onReload: () => void }) {
+  const c = item.company;
+  const [co, setCo] = useState(() => ({
+    name: c?.name ?? "", website: c?.website ?? "", address: c?.address ?? "",
+    city: c?.city ?? "", state: c?.state ?? "", zip5: c?.zip5 ?? "",
+    phone: c?.phone ?? "", email: c?.email ?? "",
+  }));
+  const [contacts, setContacts] = useState<DraftContact[]>(() =>
+    item.contacts.map((k, i) => ({ id: k.id, firstName: k.firstName ?? "", lastName: k.lastName ?? "", title: k.title ?? "", dm: k.isSuggestedDecisionMaker, key: k.id ?? `init-${i}` })),
+  );
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [reason, setReason] = useState("");
+  const [err, setErr] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const nextKey = useRef(0);
 
-  const val = (k: ReviewContact, f: keyof ReviewContact) => drafts[k.id]?.[f] ?? (k[f] == null ? "" : String(k[f]));
-  function set(id: string, f: keyof ReviewContact, v: string) {
-    setDrafts((p) => ({ ...p, [id]: { ...p[id], [f]: v } })); setSavedId(null);
+  const setField = (f: keyof typeof co, v: string) => setCo((p) => ({ ...p, [f]: v }));
+  const patch = (key: string, p: Partial<DraftContact>) => setContacts((cur) => cur.map((x) => (x.key === key ? { ...x, ...p } : x)));
+  function removeRow(x: DraftContact) {
+    if (x.id) setRemoved((r) => [...r, x.id!]);
+    setContacts((cur) => cur.filter((y) => y.key !== x.key));
   }
-  function save(k: ReviewContact) {
-    const d = drafts[k.id];
+  const addRow = () => setContacts((cur) => [...cur, { id: null, firstName: "", lastName: "", title: "", dm: false, key: `new-${nextKey.current++}` }]);
+
+  function run(fn: () => Promise<{ ok: true } | { error: string }>) {
     start(async () => {
-      const r = await updateContactAction(k.id, {
-        firstName: val(k, "firstName"), lastName: val(k, "lastName"), title: val(k, "title"),
-        email: val(k, "email"), phone: val(k, "phone"),
-        isSuggestedDecisionMaker: (d?.isSuggestedDecisionMaker ?? String(k.isSuggestedDecisionMaker)) === "true",
-      });
-      if ("error" in r) { setErr(r.error); return; }
-      setList((cur) => cur.map((x) => (x.id === k.id ? r.contact : x)));
-      setDrafts((p) => { const n = { ...p }; delete n[k.id]; return n; });
-      setSavedId(k.id); setErr(null);
+      const r = await fn();
+      if ("error" in r) { setMsg(`Couldn't save: ${r.error}`); return; }
+      setMsg(null); onReload();
     });
   }
-  function toggleDm(k: ReviewContact) {
-    start(async () => {
-      const r = await updateContactAction(k.id, { isSuggestedDecisionMaker: !k.isSuggestedDecisionMaker });
-      if ("error" in r) { setErr(r.error); return; }
-      setList((cur) => cur.map((x) => (x.id === k.id ? r.contact : x)));
-    });
-  }
-  function remove(k: ReviewContact) {
-    start(async () => {
-      const r = await deleteContactAction(k.id);
-      if ("error" in r) { setErr(r.error); return; }
-      setList((cur) => cur.filter((x) => x.id !== k.id));
-    });
-  }
-  function add() {
-    if (!companyId) return;
-    start(async () => {
-      const r = await addContactAction(companyId, {});
-      if ("error" in r) { setErr(r.error); return; }
-      setList((cur) => [...cur, r.contact]);
-    });
+  function resolve() {
+    if (!reason) { setErr(true); return; }
+    run(() => commitSpotCheckAction(item.id, {
+      companyId: c?.id ?? null,
+      company: co,
+      contacts: contacts.map((x) => ({ id: x.id ?? undefined, firstName: x.firstName, lastName: x.lastName, title: x.title, isSuggestedDecisionMaker: x.dm })),
+      removedContactIds: removed,
+    }, reason));
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "8px 10px", borderRadius: 8, background: "var(--neutral-100, #f5f5f4)" }}>
-      <div style={detailLabel}>Contacts to confirm — fix, confirm a decision-maker, or remove testimonial names</div>
-      {list.length === 0 && <div style={{ fontSize: 13, color: "var(--neutral-600)" }}>No contacts. Add one if you found a real person.</div>}
-      {list.map((k) => (
-        <div key={k.id} style={{ display: "flex", flexDirection: "column", gap: 6, padding: "8px", borderRadius: 6, background: "#fff", border: "1px solid var(--divider)" }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 6 }}>
-            {CONTACT_FIELDS.map(([f, label]) => (
-              <label key={f} style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, color: "var(--neutral-700)" }}>
-                {label}
-                <input className="input" style={{ fontSize: 13, background: "#fff" }} value={val(k, f)} onChange={(e) => set(k.id, f, e.target.value)} />
-              </label>
-            ))}
-          </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <label style={{ display: "flex", gap: 5, alignItems: "center", fontSize: 13 }}>
-              <input type="checkbox" checked={k.isSuggestedDecisionMaker} onChange={() => toggleDm(k)} disabled={pending} />
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
+        <InlineField value={co.name} onChange={(v) => setField("name", v)} placeholder="Company name" style={{ fontSize: 18, fontWeight: 600, flex: "1 1 240px" }} />
+        <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+          <InlineField value={co.website} onChange={(v) => setField("website", v)} placeholder="website" style={{ fontSize: 13, color: "var(--accent-700)", minWidth: 200, textAlign: "right" }} />
+          {item.link && (
+            <a href={item.link} target="_blank" rel="noopener noreferrer" className="btn" style={{ fontSize: 13, textDecoration: "none", whiteSpace: "nowrap" }}>Open website ↗</a>
+          )}
+        </div>
+      </div>
+
+      <InlineField value={co.address} onChange={(v) => setField("address", v)} placeholder="Street" style={{ fontSize: 13 }} />
+      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 6 }}>
+        <InlineField value={co.city} onChange={(v) => setField("city", v)} placeholder="City" style={{ fontSize: 13 }} />
+        <InlineField value={co.state} onChange={(v) => setField("state", v)} placeholder="State" style={{ fontSize: 13 }} />
+        <InlineField value={co.zip5} onChange={(v) => setField("zip5", v)} placeholder="ZIP" style={{ fontSize: 13 }} />
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+        <InlineField value={co.phone} onChange={(v) => setField("phone", v)} placeholder="Phone" style={{ fontSize: 13 }} />
+        <InlineField value={co.email} onChange={(v) => setField("email", v)} placeholder="Email" style={{ fontSize: 13 }} />
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <div style={detailLabel}>Contacts</div>
+        {contacts.length === 0 && <div style={{ fontSize: 13, color: "var(--neutral-600)" }}>No contacts. Add one if you found a real person.</div>}
+        {contacts.map((x) => (
+          <div key={x.key} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.4fr auto auto", gap: 6, alignItems: "center" }}>
+            <InlineField value={x.firstName} onChange={(v) => patch(x.key, { firstName: v })} placeholder="First" style={{ fontSize: 13 }} />
+            <InlineField value={x.lastName} onChange={(v) => patch(x.key, { lastName: v })} placeholder="Last" style={{ fontSize: 13 }} />
+            <InlineField value={x.title} onChange={(v) => patch(x.key, { title: v })} placeholder="Title" style={{ fontSize: 13 }} />
+            <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12, whiteSpace: "nowrap" }}>
+              <input type="checkbox" checked={x.dm} onChange={(e) => patch(x.key, { dm: e.target.checked })} />
               Decision-maker
             </label>
-            <button className="btn btn-primary" style={{ fontSize: 12 }} onClick={() => save(k)} disabled={pending}>Save</button>
-            <button className="btn" style={{ fontSize: 12 }} onClick={() => remove(k)} disabled={pending}>Remove</button>
-            {savedId === k.id && !drafts[k.id] && <span style={{ fontSize: 12, color: "var(--success-700, #15803d)" }}>Saved ✓</span>}
-            {k.currentStatus && k.currentStatus !== "current" && <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>status: {k.currentStatus}</span>}
+            <button className="btn" title="Remove contact" style={{ fontSize: 13, padding: "2px 9px", lineHeight: 1 }} onClick={() => removeRow(x)}>×</button>
           </div>
-        </div>
-      ))}
-      {companyId && <button className="btn" style={{ fontSize: 12, alignSelf: "flex-start" }} onClick={add} disabled={pending}>+ Add contact</button>}
-      {err && <span style={{ fontSize: 12, color: "var(--danger-600, #dc2626)" }}>Couldn&apos;t save: {err}</span>}
+        ))}
+        <button className="btn" style={{ fontSize: 12, alignSelf: "flex-start" }} onClick={addRow}>+ Add contact</button>
+      </div>
+
+      {msg && <div style={{ fontSize: 12, color: "var(--danger-600, #dc2626)" }}>{msg}</div>}
+
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <select
+          className="input"
+          value={reason}
+          onChange={(e) => { setReason(e.target.value); setErr(false); }}
+          style={{ fontSize: 13, borderColor: err ? "var(--danger-500, #dc2626)" : undefined }}
+        >
+          <option value="">Reason code…</option>
+          {REASON_CODES.map((rc) => <option key={rc} value={rc}>{rc}</option>)}
+        </select>
+        <button className="btn btn-primary" onClick={resolve} disabled={pending || !reason}>Resolve</button>
+        <button className="btn" onClick={() => run(() => resolveReviewItemAction(item.id, "resolved", reason || "excluded", "exclude"))} disabled={pending}>Exclude</button>
+        <button className="btn" onClick={() => run(() => resolveReviewItemAction(item.id, "skipped", "skipped"))} disabled={pending}>Skip</button>
+        {err && <span style={{ fontSize: 12, color: "var(--danger-600, #dc2626)" }}>← pick a reason code first</span>}
+      </div>
     </div>
   );
 }
@@ -228,6 +256,11 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       await ensureContactSpotCheckAction(id); // M5: top 10% by priority with contacts
       setItems(await listReviewItemsAction(id));
     });
+  }
+
+  function reloadItems() {
+    if (!runId) return;
+    start(async () => { setItems(await listReviewItemsAction(runId)); setMsg(null); });
   }
 
   function resolve(item: ReviewItem, decision: "resolved" | "skipped", act?: "exclude" | "keep_separate" | "merge") {
@@ -292,6 +325,12 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 900 }}>
+      <style>{`
+        .ie { border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 2px 6px; font: inherit; color: inherit; width: 100%; box-sizing: border-box; }
+        .ie:hover { background: var(--neutral-100, #f5f5f4); }
+        .ie:focus { border-color: var(--accent-500, #6366f1); background: #fff; outline: none; }
+        .ie::placeholder { color: var(--neutral-500, #a3a3a3); }
+      `}</style>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <h1 style={{ margin: 0, fontSize: 30, fontWeight: 600 }}>Review panel</h1>
         <p style={{ margin: 0, fontSize: 14, color: "var(--neutral-800)" }}>
@@ -343,7 +382,9 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       {Object.keys(byQueue).sort().map((q) => (
         <section key={q} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <h3 style={{ margin: 0, fontSize: 15 }}>{q} · {QUEUE_LABELS[q]} <span style={{ color: "var(--neutral-600)", fontWeight: 400 }}>({byQueue[q].length})</span></h3>
-          {byQueue[q].map((it) => (
+          {byQueue[q].map((it) => it.queue === "M5" ? (
+            <SpotCheckCard key={it.id} item={it} onReload={reloadItems} />
+          ) : (
             <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
               <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{itemTitle(it)}</div>
@@ -370,9 +411,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
               })()}
               <ItemDetails payload={it.payload} />
 
-              {it.queue === "M5" ? (
-                <ContactsEditor key={it.company?.id ?? it.id} companyId={it.company?.id ?? null} initial={it.contacts} />
-              ) : it.contacts.length > 0 ? (
+              {it.contacts.length > 0 ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "8px 10px", borderRadius: 8, background: "var(--neutral-100, #f5f5f4)" }}>
                   <div style={detailLabel}>Contacts</div>
                   {it.contacts.map((k) => {
@@ -454,7 +493,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
                 ) : (
                   <button className="btn btn-primary" onClick={() => resolve(it, "resolved")} disabled={pending || !reasons[it.id]}>Resolve</button>
                 )}
-                <button className="btn" onClick={() => resolve(it, "resolved", "exclude")} disabled={pending}>Exclude → holdback</button>
+                <button className="btn" onClick={() => resolve(it, "resolved", "exclude")} disabled={pending}>Exclude</button>
                 <button className="btn" onClick={() => resolve(it, "skipped")} disabled={pending}>Skip</button>
                 {errId === it.id && (
                   <span style={{ fontSize: 12, color: "var(--danger-600, #dc2626)" }}>← pick a reason code first</span>

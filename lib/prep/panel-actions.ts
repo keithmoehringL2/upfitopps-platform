@@ -169,13 +169,15 @@ export async function getRunDashboardAction(runId: string): Promise<RunDashboard
 export interface ReviewCompany {
   id: string;
   name: string | null;
+  website: string | null;
   address: string | null;
   city: string | null;
   state: string | null;
   zip5: string | null;
   phone: string | null;
+  email: string | null;
 }
-export type ReviewCompanyField = "name" | "address" | "city" | "state" | "zip5" | "phone";
+export type ReviewCompanyField = "name" | "website" | "address" | "city" | "state" | "zip5" | "phone" | "email";
 
 export interface ReviewContact {
   id: string;
@@ -291,7 +293,7 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
   const contactsByCompany = new Map<string, ReviewContact[]>();
   if (compIds.length) {
     for (const c of await prep
-      .select({ id: prepCompanies.id, name: prepCompanies.name, address: prepCompanies.address, city: prepCompanies.city, state: prepCompanies.state, zip5: prepCompanies.zip5, phone: prepCompanies.phone, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain })
+      .select({ id: prepCompanies.id, name: prepCompanies.name, address: prepCompanies.address, city: prepCompanies.city, state: prepCompanies.state, zip5: prepCompanies.zip5, phone: prepCompanies.phone, email: prepCompanies.email, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain })
       .from(prepCompanies).where(inArray(prepCompanies.id, compIds))) {
       compMap.set(c.id, c);
     }
@@ -314,7 +316,7 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
     const c = companyId ? compMap.get(companyId) : undefined;
     const link = (srId && srSite.get(srId)) || (c && (c.website || (c.rootDomain ? `https://${c.rootDomain}` : ""))) || null;
     const company: ReviewCompany | null = c
-      ? { id: c.id, name: c.name, address: c.address, city: c.city, state: c.state, zip5: c.zip5, phone: c.phone }
+      ? { id: c.id, name: c.name, website: c.website, address: c.address, city: c.city, state: c.state, zip5: c.zip5, phone: c.phone, email: c.email }
       : null;
     const contacts = companyId ? (contactsByCompany.get(companyId) ?? []) : [];
     return { id: r.id, queue: r.queue, payload: r.payload, companyIds: (r.companyIds as string[] | null), link, company, contacts };
@@ -334,7 +336,7 @@ export async function updateCompanyFieldsAction(
   const current = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
   if (!current) return { error: "company_not_found" };
 
-  const allowed: ReviewCompanyField[] = ["name", "address", "city", "state", "zip5", "phone"];
+  const allowed: ReviewCompanyField[] = ["name", "website", "address", "city", "state", "zip5", "phone", "email"];
   const changed: { field: ReviewCompanyField; value: string }[] = [];
   const update: Record<string, string> = {};
   for (const f of allowed) {
@@ -347,7 +349,7 @@ export async function updateCompanyFieldsAction(
     }
   }
   if (!changed.length) {
-    return { ok: true, company: { id: current.id, name: current.name, address: current.address, city: current.city, state: current.state, zip5: current.zip5, phone: current.phone } };
+    return { ok: true, company: { id: current.id, name: current.name, website: current.website, address: current.address, city: current.city, state: current.state, zip5: current.zip5, phone: current.phone, email: current.email } };
   }
 
   await prep.update(prepCompanies).set({ ...update, updatedAt: new Date() }).where(eq(prepCompanies.id, companyId));
@@ -363,7 +365,7 @@ export async function updateCompanyFieldsAction(
     })),
   );
   const after = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
-  return { ok: true, company: { id: after.id, name: after.name, address: after.address, city: after.city, state: after.state, zip5: after.zip5, phone: after.phone } };
+  return { ok: true, company: { id: after.id, name: after.name, website: after.website, address: after.address, city: after.city, state: after.state, zip5: after.zip5, phone: after.phone, email: after.email } };
 }
 
 export interface ReviewContactInput {
@@ -498,6 +500,97 @@ export async function resolveReviewItemAction(
 /** RV-4: move an unresolved item's companies to holdback. */
 export async function holdbackReviewItemAction(itemId: string): Promise<{ ok: true } | { error: string }> {
   return resolveReviewItemAction(itemId, "resolved", "unresolved review", "exclude");
+}
+
+export interface SpotCheckCompanyInput {
+  name?: string;
+  website?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  zip5?: string;
+  phone?: string;
+  email?: string;
+}
+export interface SpotCheckContactInput {
+  id?: string; // omitted = a new contact to insert
+  firstName?: string;
+  lastName?: string;
+  title?: string;
+  isSuggestedDecisionMaker?: boolean;
+}
+
+/** Commit the whole Contact spot-check card at once, then resolve it: write the
+ * edited company fields + each contact (update existing, insert new, delete
+ * removed), all against the company/contact records, and record the resolve
+ * decision. Nothing is written until the operator hits Resolve. */
+export async function commitSpotCheckAction(
+  itemId: string,
+  data: {
+    companyId: string | null;
+    company: SpotCheckCompanyInput;
+    contacts: SpotCheckContactInput[];
+    removedContactIds: string[];
+  },
+  reasonCode: string,
+): Promise<{ ok: true } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  if (!reasonCode) return { error: "reason_required" };
+  const prep = getPrepDb();
+  const me = await getCurrentUser();
+  const { companyId, company, contacts, removedContactIds } = data;
+
+  if (companyId) {
+    const current = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
+    if (current) {
+      const cols: [keyof SpotCheckCompanyInput, string][] = [
+        ["name", "name"], ["website", "website"], ["address", "address"],
+        ["city", "city"], ["state", "state"], ["zip5", "zip5"], ["phone", "phone"], ["email", "email"],
+      ];
+      const update: Record<string, string> = {};
+      const changed: { field: string; value: string }[] = [];
+      for (const [f, col] of cols) {
+        if (f in company) {
+          const v = (company[f] ?? "").trim();
+          if (v !== ((current as Record<string, unknown>)[col] ?? "")) { update[col] = v; changed.push({ field: col, value: v }); }
+        }
+      }
+      if (changed.length) {
+        await prep.update(prepCompanies).set({ ...update, updatedAt: new Date() }).where(eq(prepCompanies.id, companyId));
+        await prep.insert(prepDecisions).values(changed.map((c) => ({
+          distributorId: current.distributorId, type: "correction" as const, subjectIds: [companyId],
+          field: c.field, value: c.value, reasonCode: "manual_edit", decidedBy: me?.id ?? null,
+        })));
+      }
+    }
+  }
+
+  for (const k of contacts) {
+    if (k.id) {
+      await prep.update(prepContacts).set({
+        firstName: (k.firstName ?? "").trim() || null,
+        lastName: (k.lastName ?? "").trim() || null,
+        title: (k.title ?? "").trim() || null,
+        isSuggestedDecisionMaker: Boolean(k.isSuggestedDecisionMaker),
+      }).where(eq(prepContacts.id, k.id));
+    } else if (companyId) {
+      await prep.insert(prepContacts).values({
+        companyId,
+        firstName: (k.firstName ?? "").trim() || null,
+        lastName: (k.lastName ?? "").trim() || null,
+        title: (k.title ?? "").trim() || null,
+        source: "manual",
+        isSuggestedDecisionMaker: Boolean(k.isSuggestedDecisionMaker),
+      });
+    }
+  }
+
+  for (const cid of removedContactIds) {
+    const r = await deleteContactAction(cid);
+    if ("error" in r) return r;
+  }
+
+  return resolveReviewItemAction(itemId, "resolved", reasonCode);
 }
 
 export interface ExportFilter {

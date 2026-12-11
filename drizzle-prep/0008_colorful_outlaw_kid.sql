@@ -1,0 +1,1 @@
+ALTER TABLE "prep_companies" ADD COLUMN "email" text;

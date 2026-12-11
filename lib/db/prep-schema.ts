@@ -171,6 +171,7 @@ export const prepCompanies = pgTable(
     state: text("state"),
     zip5: text("zip5"),
     phone: text("phone"),
+    email: text("email"),
     website: text("website"),
     rootDomain: text("root_domain"),
     placeId: text("place_id"),
