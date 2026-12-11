@@ -1,0 +1,74 @@
+"""Pure unit tests for worker.export. Run: python3 -m tests.test_export"""
+
+import csv
+import io
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from worker import export as ex  # noqa: E402
+
+passed = 0
+failed = 0
+
+
+def check(name, got, want):
+    global passed, failed
+    if got == want:
+        passed += 1
+    else:
+        failed += 1
+        print(f"FAIL: {name}\n   got:  {got!r}\n   want: {want!r}")
+
+
+# columns match the OF-1 schema exactly (order + set)
+schema_dir = Path(__file__).resolve().parent.parent / "schema"
+comp_schema = json.loads((schema_dir / "companies.schema.json").read_text())
+cont_schema = json.loads((schema_dir / "contacts.schema.json").read_text())
+check("company columns match schema", ex.COMPANY_COLUMNS, list(comp_schema["properties"].keys()))
+check("contact columns match schema", ex.CONTACT_COLUMNS, list(cont_schema["properties"].keys()))
+
+company = {
+    "id": "c-123", "name": "Acme Plumbing", "status": "prospect", "address": "123 Main St",
+    "city": "Cleveland", "state": "OH", "zip5": "44101", "phone": "+12165551212",
+    "website": "https://acme.com", "industry": "Plumbing", "priority_score": 3,
+    "priority_explanation": "2 signals: commercial address, 20+ Google reviews",
+    "place_id": "ChIJ", "lat": 41.5, "lng": -81.7, "identity_status": "confirmed",
+    "excluded_from_cohort": False, "source_program_id": None,
+    "priority_signals": {"commercial_address": True}, "created_at": datetime(2026, 12, 10, tzinfo=timezone.utc),
+}
+row = ex.company_row(company)
+check("company_ref = id", row["company_ref"], "c-123")
+check("zip from zip5", row["zip"], "44101")
+check("source local_search", row["source"], "local_search")
+check("excluded bool->str", row["excluded_from_cohort"], "false")
+check("priority_signals json", row["priority_signals"], json.dumps({"commercial_address": True}))
+check("collected_at date", row["collected_at"], "2026-12-10")
+check("owner_email blank default", row["owner_email"], "")
+check("source_program_id blank when none", row["source_program_id"], "")
+
+contact = {
+    "first_name": "Jane", "last_name": "Doe", "title": "President", "email": "jane@acme.com",
+    "phone": "", "role_category": "owner", "current_status": "current",
+    "is_suggested_decision_maker": True, "source": "website", "evidence_url": "",
+}
+crow = ex.contact_row(contact, "c-123")
+check("contact company_ref", crow["company_ref"], "c-123")
+check("contact dm bool->str", crow["is_suggested_decision_maker"], "true")
+
+# CSV round-trips with the right header + values
+csv_text = ex.to_csv(ex.COMPANY_COLUMNS, [row])
+reader = list(csv.DictReader(io.StringIO(csv_text)))
+check("csv header", list(reader[0].keys()), ex.COMPANY_COLUMNS)
+check("csv value", reader[0]["company_name"], "Acme Plumbing")
+
+# a value containing a comma is quoted and survives the round trip
+tricky = ex.company_row({**company, "name": "Acme, Inc.", "id": "c-9"})
+rt = list(csv.DictReader(io.StringIO(ex.to_csv(ex.COMPANY_COLUMNS, [tricky]))))
+check("comma survives csv", rt[0]["company_name"], "Acme, Inc.")
+
+print(f"\n{passed} passed, {failed} failed")
+sys.exit(0 if failed == 0 else 1)

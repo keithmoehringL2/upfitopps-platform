@@ -4,13 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { parseCsv } from "@/lib/import/csv";
-import { IMPORT_FIELDS, REQUIRED_FIELDS, autoMap } from "@/lib/import/engine";
+import { IMPORT_FIELDS, REQUIRED_FIELDS, autoMap, autoMapContacts } from "@/lib/import/engine";
 import { previewImportAction, commitImportAction, rollbackImportAction, type PreviewResult } from "@/lib/admin/actions";
 
 type Preview = Extract<PreviewResult, { ok: true }>["result"];
 type ReviewRow = Preview["reviews"][number];
 // Post-commit counts (decisions already applied, so no separate review bucket).
-type CommitCounts = { rows: number; created: number; updated: number; skipped: number };
+type CommitCounts = { rows: number; created: number; updated: number; skipped: number; contactCreated: number; contactUpdated: number; contactSkipped: number };
 type Decision = { action: "create" | "merge" | "skip"; mergeTargetId?: string };
 const STEPS = ["Upload", "Map columns", "Preview", "Review", "Done"] as const;
 
@@ -22,6 +22,7 @@ export function ImportWizard({ distributorId, distributorName, sampleOwnerEmail,
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [file, setFile] = useState<FileState | null>(null);
+  const [contactsFile, setContactsFile] = useState<FileState | null>(null);
   const [map, setMap] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,6 +44,16 @@ export function ImportWizard({ distributorId, distributorName, sampleOwnerEmail,
     if (!f) return;
     loadText(await f.text(), f.name);
   }
+  async function onContactsFile(f: File | null) {
+    if (!f) { setContactsFile(null); setPreview(null); return; }
+    const text = await f.text();
+    const rows = parseCsv(text);
+    const headers = rows[0] ?? [];
+    setContactsFile({ name: f.name, text, headers, sample: rows[1] ?? [], rowCount: Math.max(0, rows.length - 1) });
+    setPreview(null);
+  }
+  // Contacts link to companies by company_ref; pipeline headers auto-map.
+  const contactsInput = () => contactsFile ? { csvText: contactsFile.text, columnMap: autoMapContacts(contactsFile.headers) } : undefined;
   function useSample() {
     const owner = sampleOwnerEmail, prog = sampleProgramCode;
     const text = [
@@ -63,7 +74,7 @@ export function ImportWizard({ distributorId, distributorName, sampleOwnerEmail,
   async function runPreview() {
     if (!file) return;
     setBusy(true); setError("");
-    const res = await previewImportAction(distributorId, file.text, map);
+    const res = await previewImportAction(distributorId, file.text, map, contactsInput());
     setBusy(false);
     if (res.ok) setPreview(res.result);
     else setError(res.error);
@@ -72,7 +83,7 @@ export function ImportWizard({ distributorId, distributorName, sampleOwnerEmail,
   async function commit() {
     if (!file) return;
     setBusy(true); setError("");
-    const res = await commitImportAction(distributorId, file.text, map, { owner }, file.name, decisions);
+    const res = await commitImportAction(distributorId, file.text, map, { owner }, file.name, decisions, contactsInput());
     setBusy(false);
     if (res.ok) { setCommitted({ counts: res.counts, batchId: res.batchId }); setStep(5); router.refresh(); }
     else setError(res.error);
@@ -124,7 +135,7 @@ export function ImportWizard({ distributorId, distributorName, sampleOwnerEmail,
       {error && <p style={{ color: "var(--accent-700)", fontSize: 14, margin: 0 }}>{error}</p>}
 
       <div style={{ minHeight: 300 }}>
-        {step === 1 && <StepUpload file={file} onFile={onFile} useSample={useSample} />}
+        {step === 1 && <StepUpload file={file} onFile={onFile} useSample={useSample} contactsFile={contactsFile} onContactsFile={onContactsFile} />}
         {step === 2 && file && <StepMap file={file} map={map} setMap={setMap} missingRequired={missingRequired} dupFields={dupFields} />}
         {step === 3 && <StepPreview preview={preview} file={file} owner={owner} setOwner={setOwner} ack={ack} setAck={setAck} />}
         {step === 4 && preview && <StepReview reviews={preview.reviews} decisions={decisions} setDecisions={setDecisions} />}
@@ -143,12 +154,24 @@ export function ImportWizard({ distributorId, distributorName, sampleOwnerEmail,
   );
 }
 
-function StepUpload({ file, onFile, useSample }: { file: FileState | null; onFile: (f: File | null) => void; useSample: () => void }) {
+function StepUpload({ file, onFile, useSample, contactsFile, onContactsFile }: {
+  file: FileState | null; onFile: (f: File | null) => void; useSample: () => void;
+  contactsFile: FileState | null; onContactsFile: (f: File | null) => void;
+}) {
+  const chosen = (f: FileState) => (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", background: "var(--neutral-100)", borderRadius: "var(--radius-md)" }}>
+      <i className="ph-duotone ph-file-text" style={{ fontSize: 22, color: "var(--accent-700)" }} />
+      <div style={{ display: "flex", flexDirection: "column" }}>
+        <span style={{ fontSize: 15, fontWeight: 600 }}>{f.name}</span>
+        <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>{f.rowCount} rows · {f.headers.length} columns</span>
+      </div>
+    </div>
+  );
   return (
     <div style={{ maxWidth: 620, display: "flex", flexDirection: "column", gap: 16 }}>
       <label style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "40px 20px", border: "2px dashed var(--neutral-300)", borderRadius: "var(--radius-lg)", cursor: "pointer" }}>
         <i className="ph-duotone ph-file-csv" style={{ fontSize: 44, color: "var(--accent-700)" }} />
-        <span style={{ fontSize: 16, fontWeight: 600 }}>Choose a CSV file</span>
+        <span style={{ fontSize: 16, fontWeight: 600 }}>Choose a companies CSV file</span>
         <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>Prepared by L2’s data team. UTF-8, one row per company.</span>
         <input type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
       </label>
@@ -156,15 +179,22 @@ function StepUpload({ file, onFile, useSample }: { file: FileState | null; onFil
         <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>Or</span>
         <button type="button" className="btn btn-secondary" style={{ minHeight: 40 }} onClick={useSample}>Use sample file</button>
       </div>
-      {file && (
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", background: "var(--neutral-100)", borderRadius: "var(--radius-md)" }}>
-          <i className="ph-duotone ph-file-text" style={{ fontSize: 22, color: "var(--accent-700)" }} />
-          <div style={{ display: "flex", flexDirection: "column" }}>
-            <span style={{ fontSize: 15, fontWeight: 600 }}>{file.name}</span>
-            <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>{file.rowCount} rows · {file.headers.length} columns</span>
+      {file && chosen(file)}
+
+      <div style={{ paddingTop: 8, borderTop: "1px solid var(--divider)", display: "flex", flexDirection: "column", gap: 10 }}>
+        <label style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, padding: "20px", border: "2px dashed var(--neutral-300)", borderRadius: "var(--radius-lg)", cursor: "pointer" }}>
+          <i className="ph-duotone ph-address-book" style={{ fontSize: 32, color: "var(--neutral-700)" }} />
+          <span style={{ fontSize: 15, fontWeight: 600 }}>Add a contacts CSV <span style={{ fontWeight: 400, color: "var(--neutral-700)" }}>(optional)</span></span>
+          <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>Linked to companies by company_ref. Imported contacts never overwrite rep-entered ones.</span>
+          <input type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={(e) => onContactsFile(e.target.files?.[0] ?? null)} />
+        </label>
+        {contactsFile && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {chosen(contactsFile)}
+            <button type="button" className="btn btn-ghost" style={{ minHeight: 36 }} onClick={() => onContactsFile(null)}>Remove</button>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
@@ -179,7 +209,7 @@ function StepMap({ file, map, setMap, missingRequired, dupFields }: {
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 10 }}>
         <span style={{ fontSize: 14, color: "var(--neutral-800)" }}>{mappedCount} of {file.headers.length} columns mapped · {file.headers.length - mappedCount} not imported</span>
-        <span style={{ fontSize: 12, color: "var(--neutral-700)" }}>Matching key: website domain, scoped to this distributor</span>
+        <span style={{ fontSize: 12, color: "var(--neutral-700)" }}>Matching key: street address + name/domain, scoped to this distributor</span>
       </div>
       {(missingRequired.length > 0 || dupFields.length > 0) && (
         <p style={{ fontSize: 13, color: "var(--color-accent-2-700, #aa0b56)", margin: 0 }}>
@@ -222,8 +252,8 @@ function StepPreview({ preview, file, owner, setOwner, ack, setAck }: {
   const c = preview.counts;
   const tiles = [
     { label: "Rows in file", value: c.rows, sub: file?.name ?? "", tone: "" },
-    { label: "New companies", value: c.created, sub: "No domain match", tone: "" },
-    { label: "Updates", value: c.updated, sub: "Matched by website domain", tone: "" },
+    { label: "New companies", value: c.created, sub: "No existing match", tone: "" },
+    { label: "Updates", value: c.updated, sub: "Matched an existing company", tone: "" },
     { label: "Needs review", value: c.review, sub: "Possible duplicates", tone: c.review > 0 ? "accent" : "" },
     { label: "Errors", value: c.skipped, sub: "Skipped, listed below", tone: c.skipped > 0 ? "error" : "" },
   ];
@@ -242,8 +272,28 @@ function StepPreview({ preview, file, owner, setOwner, ack, setAck }: {
       </div>
       {c.review > 0 && (
         <p style={{ fontSize: 13, color: "var(--accent-700)", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
-          <i className="ph-duotone ph-git-merge" /> {c.review} row{c.review === 1 ? "" : "s"} with no website matched existing companies — you&rsquo;ll confirm merge or create on the next step.
+          <i className="ph-duotone ph-git-merge" /> {c.review} row{c.review === 1 ? "" : "s"} with no street address matched existing companies — you&rsquo;ll confirm merge or create on the next step.
         </p>
+      )}
+
+      {preview.contacts && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 14, background: "var(--neutral-100)", borderRadius: "var(--radius-md)" }}>
+          <h4 style={{ margin: 0, fontSize: 15, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+            <i className="ph-duotone ph-address-book" /> Contacts
+          </h4>
+          <p style={{ fontSize: 13, color: "var(--neutral-700)", margin: 0 }}>
+            {preview.contacts.rows} row{preview.contacts.rows === 1 ? "" : "s"} · {preview.contacts.willAttach} will attach to a company
+            {preview.contacts.errors.length > 0 ? ` · ${preview.contacts.errors.length} skipped` : ""}. Imported contacts never overwrite rep-entered ones.
+          </p>
+          {preview.contacts.errors.length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "var(--neutral-700)" }}>
+              {preview.contacts.errors.slice(0, 8).map((e, i) => (
+                <li key={i}>Row {e.row}{e.label ? ` (${e.label})` : ""}: {e.issue} — {e.detail}</li>
+              ))}
+              {preview.contacts.errors.length > 8 && <li>…and {preview.contacts.errors.length - 8} more</li>}
+            </ul>
+          )}
+        </div>
       )}
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 40 }}>
@@ -329,7 +379,7 @@ function StepReview({ reviews, decisions, setDecisions }: {
           <i className="ph-duotone ph-git-merge" /> Possible duplicates to review
         </h4>
         <p style={{ fontSize: 13, color: "var(--neutral-700)", margin: 0 }}>
-          These rows have no website to match on, but look like companies you already have. Merge into an existing record, or create a new one. Default is to create new.
+          These rows have no street address to match on, but look like companies you already have. Merge into an existing record, or create a new one. Default is to create new.
         </p>
       </div>
 
@@ -390,12 +440,15 @@ function StepDone({ committed, rolledBack, rollback, busy, distributorId }: {
   const tiles = [
     { label: "Created", value: c.created }, { label: "Updated", value: c.updated }, { label: "Skipped", value: c.skipped },
   ];
+  const contactTiles = (c.contactCreated || c.contactUpdated || c.contactSkipped)
+    ? [{ label: "Contacts added", value: c.contactCreated }, { label: "Contacts updated", value: c.contactUpdated }, { label: "Contacts skipped", value: c.contactSkipped }]
+    : [];
   return (
     <div style={{ maxWidth: 620, display: "flex", flexDirection: "column", gap: 20 }}>
       <i className={`ph-duotone ${rolledBack ? "ph-arrow-u-up-left" : "ph-check-circle"}`} style={{ fontSize: 48, color: rolledBack ? "var(--neutral-700)" : "var(--accent-500)" }} />
       <h2 style={{ margin: 0, fontSize: 27, fontWeight: 600 }}>{rolledBack ? "Import rolled back" : "Import committed"}</h2>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 16, maxWidth: 420 }}>
-        {tiles.map((t) => (
+        {[...tiles, ...contactTiles].map((t) => (
           <div key={t.label} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <span style={{ fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--neutral-700)" }}>{t.label}</span>
             <span style={{ fontSize: 34, fontWeight: 600 }}>{t.value}</span>

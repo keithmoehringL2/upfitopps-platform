@@ -1,0 +1,109 @@
+"""OF-1 export: turn prep companies + contacts into the standard companies.csv /
+contacts.csv rows and CSV text. Pure (no DB, no network).
+
+Column order mirrors prep-worker/schema/companies.schema.json and
+contacts.schema.json (the Piece-1 output format). company_ref is the pipeline
+company id, linking a contacts row to its company (net-new rows have no platform
+company_id yet).
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from typing import Any, Optional
+
+COMPANY_COLUMNS = [
+    "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip",
+    "phone", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
+    "priority_score", "priority_note", "owner_email", "program_code", "touch_interval_days",
+    "place_id", "latitude", "longitude", "source", "website_status", "identity_status",
+    "excluded_from_cohort", "source_program_id", "collected_at", "priority_signals",
+]
+
+CONTACT_COLUMNS = [
+    "company_ref", "company_id", "first_name", "last_name", "title", "email", "phone",
+    "role_category", "current_status", "is_suggested_decision_maker", "source", "evidence_url",
+]
+
+
+def _s(v: Any) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return str(v)
+
+
+def _date(v: Any) -> str:
+    if v is None:
+        return ""
+    try:
+        return v.date().isoformat()
+    except AttributeError:
+        return str(v)
+
+
+def company_row(c: dict, *, source: str = "local_search", owner_email: str = "", website_status: str = "") -> dict:
+    """Map a prep_companies DB row (dict) to an OF-1 companies.csv row dict."""
+    signals = c.get("priority_signals")
+    return {
+        "company_ref": _s(c.get("id")),
+        "company_id": _s(c.get("company_id_in")),
+        "company_name": _s(c.get("name")),
+        "status": _s(c.get("status") or "prospect"),
+        "address": _s(c.get("address")),
+        "city": _s(c.get("city")),
+        "state": _s(c.get("state")),
+        "zip": _s(c.get("zip5")),
+        "phone": _s(c.get("phone")),
+        "website": _s(c.get("website")),
+        "industry": _s(c.get("industry")),
+        "total_vehicles": _s(c.get("total_vehicles")),
+        "truck_count": _s(c.get("truck_count")),
+        "van_count": _s(c.get("van_count")),
+        "fleet_mix": "",
+        "priority_score": _s(c.get("priority_score")),
+        "priority_note": _s(c.get("priority_explanation")),
+        "owner_email": _s(owner_email),
+        "program_code": "",
+        "touch_interval_days": "",
+        "place_id": _s(c.get("place_id")),
+        "latitude": _s(c.get("lat")),
+        "longitude": _s(c.get("lng")),
+        "source": source,
+        "website_status": _s(website_status),
+        "identity_status": _s(c.get("identity_status")),
+        "excluded_from_cohort": _s(bool(c.get("excluded_from_cohort"))),
+        "source_program_id": _s(c.get("source_program_id")),
+        "collected_at": _date(c.get("created_at")),
+        "priority_signals": json.dumps(signals) if signals is not None else "",
+    }
+
+
+def contact_row(k: dict, company_ref: str) -> dict:
+    """Map a prep_contacts DB row to an OF-1 contacts.csv row dict."""
+    return {
+        "company_ref": _s(company_ref),
+        "company_id": "",
+        "first_name": _s(k.get("first_name")),
+        "last_name": _s(k.get("last_name")),
+        "title": _s(k.get("title")),
+        "email": _s(k.get("email")),
+        "phone": _s(k.get("phone")),
+        "role_category": _s(k.get("role_category")),
+        "current_status": _s(k.get("current_status")),
+        "is_suggested_decision_maker": _s(bool(k.get("is_suggested_decision_maker"))),
+        "source": _s(k.get("source") or "website"),
+        "evidence_url": _s(k.get("evidence_url")),
+    }
+
+
+def to_csv(columns: list[str], rows: list[dict]) -> str:
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore", lineterminator="\n")
+    w.writeheader()
+    for r in rows:
+        w.writerow(r)
+    return buf.getvalue()

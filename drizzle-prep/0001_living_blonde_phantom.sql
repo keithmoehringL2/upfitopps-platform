@@ -1,0 +1,1 @@
+ALTER TABLE "prep_source_files" ADD COLUMN "headers" jsonb;

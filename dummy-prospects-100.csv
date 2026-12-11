@@ -1,0 +1,101 @@
+company_name,website,address,city,state,zip,phone,vio_industry,total_vehicles,truck_count,van_count,model_mix,priority_score,program_code
+Reliant Exterminators,reliantexterminators.com,1457 Trade Center Dr,Nashville,TN,37207,(615) 555-5187,Pest Control,21,4,17,Transit x17 · ProMaster City x4,4.4,AS-VIO-F26
+Frontier Construction,frontierconstruction.com,9085 Frontage Rd,Denver,CO,80202,(303) 555-9634,Construction,7,5,2,Ram 3500 x5,3.6,AS-VIO-F26
+Apex Glass & Mirror,apexglassmirror.com,3599 Trade Center Dr,Phoenix,AZ,85051,(602) 555-1827,Glass,28,9,19,Transit x20 · ProMaster x4,4.3,AS-VIO-F26
+Horizon Builders,horizonbuilders.com,6153 Enterprise Ln,Houston,TX,77061,(713) 555-6504,Construction,8,5,3,Silverado 3500 x5,4.3,AS-VIO-F26
+Capital Signs,capitalsigns.com,1170 Distribution Dr,San Antonio,TX,78240,(210) 555-6462,Signs & Graphics,16,2,14,Transit x12 · ProMaster x5,4.7,AS-VIO-F26
+Patriot Pipeworks,patriotpipeworks.com,8004 Manufacturing Way,Phoenix,AZ,85051,(602) 555-9888,Plumbing,18,7,11,Transit x13 · ProMaster x4,3.7,AS-VIO-F26
+Guardian Roofing & Exteriors,guardianroofingexteriors.com,6664 Distribution Dr,Round Rock,TX,78681,(512) 555-8966,Roofing,10,9,1,Ram 3500 x6 · F-350 x2,4.6,AS-VIO-F26
+Guardian Pipeworks,guardianpipeworks.com,2130 Service Rd,San Antonio,TX,78201,(210) 555-5577,Plumbing,23,3,20,Sprinter x15 · Transit x3,3.1,AS-VIO-F26
+Frontier Equipment Repair,frontierequipmentrepair.com,8146 Trade Center Dr,Denver,CO,80216,(303) 555-4488,Services,27,23,4,F-450 x19 · F-350 x3,3.4,AS-VIO-F26
+Ironclad Lawn & Grounds,ironcladlawngrounds.com,1987 Warehouse Way,Nashville,TN,37211,(615) 555-3794,Landscaping,32,28,4,F-350 x25 · Silverado 2500 x2,4.4,AS-VIO-F26
+Guardian Signs,guardiansigns.com,6132 Enterprise Ln,Round Rock,TX,78665,(512) 555-8194,Signs & Graphics,18,2,16,Transit x13 · ProMaster x4,3.3,AS-VIO-F26
+Allstar Glass,allstarglass.com,6510 Frontage Rd,San Antonio,TX,78240,(210) 555-8800,Glass,25,9,16,ProMaster x16 · Express x8,2.8,AS-VIO-F26
+Summit Wiring Co,summitwiringco.com,5776 Service Rd,Round Rock,TX,78665,(512) 555-6817,Electrical,17,3,14,Transit x9 · ProMaster x4,3.3,AS-VIO-F26
+Allstar Termite & Pest,allstartermitepest.com,3715 Industrial Blvd,Nashville,TN,37203,(615) 555-7330,Pest Control,27,10,17,Express x15 · ProMaster City x3,3.0,AS-VIO-F26
+Metro Rooter Services,metrorooterservices.com,229 Service Rd,Austin,TX,78745,(512) 555-6596,Plumbing,28,6,22,ProMaster x20 · Sprinter x2,2.9,AS-VIO-F26
+Allstar Builders,allstarbuilders.com,2103 Industrial Blvd,Phoenix,AZ,85040,(602) 555-7383,Construction,11,9,2,Ram 3500 x6 · Silverado 3500 x2,2.8,AS-VIO-F26
+Mesa Tree Service,mesatreeservice.com,8044 Distribution Dr,Houston,TX,77040,(713) 555-4906,Landscaping,18,14,4,Silverado 2500 x12 · F-250 x2,4.2,AS-VIO-F26
+Apex Facility Services,apexfacilityservices.com,1616 Trade Center Dr,San Antonio,TX,78207,(210) 555-3562,Services,14,12,2,F-350 x9 · F-450 x2,4.7,AS-VIO-F26
+Summit Sprinkler Systems,summitsprinklersystems.com,4972 Warehouse Way,Nashville,TN,37207,(615) 555-1037,Fire Protection,15,8,7,F-250 x11 · Transit 250 x5,2.7,AS-VIO-F26
+Sunbelt Exterminators,sunbeltexterminators.com,4094 Logistics Ave,San Antonio,TX,78207,(210) 555-4395,Pest Control,32,11,21,ProMaster City x16 · Express x3,3.0,AS-VIO-F26
+Titan Overhead Doors,titanoverheaddoors.com,7762 Trade Center Dr,Round Rock,TX,78665,(512) 555-9871,Overhead Doors,24,11,13,Transit x13 · F-250 x5,4.2,AS-VIO-F26
+Cornerstone HVAC Services,cornerstonehvacservices.com,1909 Enterprise Ln,Denver,CO,80219,(303) 555-4878,HVAC,4,1,3,ProMaster x2,4.8,AS-VIO-F26
+Horizon Plumbing & Drain,horizonplumbingdrain.com,1964 Logistics Ave,Phoenix,AZ,85051,(602) 555-6090,Plumbing,8,2,6,ProMaster x4,4.0,AS-VIO-F26
+Apex Signs,apexsigns.com,6985 Commerce St,Phoenix,AZ,85051,(602) 555-4672,Signs & Graphics,27,8,19,Sprinter x18 · Transit x2,2.9,AS-VIO-F26
+Ironclad Electric,ironcladelectric.com,9172 Commerce St,Denver,CO,80216,(303) 555-8398,Electrical,20,8,12,Transit x12 · ProMaster x4,3.9,AS-VIO-F26
+Titan Electrical Services,titanelectricalservices.com,1988 Industrial Blvd,Houston,TX,77002,(713) 555-3761,Electrical,13,3,10,Transit x9 · ProMaster x4,2.4,AS-VIO-F26
+Vanguard Climate Control,vanguardclimatecontrol.com,2792 Airport Pkwy,Austin,TX,78704,(512) 555-1922,HVAC,29,11,18,Express x23 · ProMaster x9,2.6,AS-VIO-F26
+Horizon Irrigation,horizonirrigation.com,5572 Industrial Blvd,Nashville,TN,37203,(615) 555-1111,Landscaping,15,11,4,F-350 x8 · F-250 x2,3.4,AS-VIO-F26
+Legacy Heating & Air,legacyheatingair.com,3804 Fleet St,Austin,TX,78701,(512) 555-7794,HVAC,8,3,5,ProMaster x4,4.3,AS-VIO-F26
+Vanguard Signs & Graphics,vanguardsignsgraphics.com,8272 Commerce St,Round Rock,TX,78681,(512) 555-1619,Signs & Graphics,21,5,16,Sprinter x13 · Transit x3,4.3,AS-VIO-F26
+Rapid Mechanical,rapidmechanical.com,2773 Service Rd,Phoenix,AZ,85040,(602) 555-6478,Services,24,17,7,F-350 x18 · F-450 x2,4.3,AS-VIO-F26
+Cornerstone Concrete,cornerstoneconcrete.com,5702 Fleet St,Austin,TX,78753,(512) 555-8513,Construction,22,14,8,Silverado 3500 x13 · Ram 3500 x2,3.2,AS-VIO-F26
+Apex Power Systems,apexpowersystems.com,1157 Fleet St,Austin,TX,78704,(512) 555-4986,Electrical,14,3,11,Express x11 · Transit x2,4.0,AS-VIO-F26
+Cardinal Glass & Mirror,cardinalglassmirror.com,2068 Distribution Dr,Phoenix,AZ,85003,(602) 555-9801,Glass,14,3,11,Express x8 · Transit x4,4.6,AS-VIO-F26
+Lone Star Termite & Pest,lonestartermitepest.com,5032 Logistics Ave,Round Rock,TX,78681,(512) 555-6878,Pest Control,28,5,23,Transit x19 · Express x6,3.8,AS-VIO-F26
+Mesa Pest Control,mesapestcontrol.com,2071 Airport Pkwy,Austin,TX,78745,(512) 555-1857,Pest Control,31,9,22,Transit x24 · Express x6,3.9,AS-VIO-F26
+Metro Lawn & Grounds,metrolawngrounds.com,4141 Fleet St,Phoenix,AZ,85017,(602) 555-5714,Landscaping,25,16,9,F-350 x19 · Silverado 2500 x8,4.1,AS-VIO-F26
+Mesa Overhead Doors,mesaoverheaddoors.com,7697 Service Rd,Dallas,TX,75247,(214) 555-2630,Overhead Doors,18,8,10,Transit x10 · F-250 x5,3.3,AS-VIO-F26
+Vanguard Auto Glass,vanguardautoglass.com,6153 Manufacturing Way,Nashville,TN,37207,(615) 555-5502,Glass,20,2,18,Express x15 · ProMaster x4,4.3,AS-VIO-F26
+Alamo Metal Roofing,alamometalroofing.com,8631 Warehouse Way,San Antonio,TX,78201,(210) 555-2716,Roofing,5,4,1,F-350 x3,3.7,AS-VIO-F26
+Alamo Signs & Graphics,alamosignsgraphics.com,7282 Manufacturing Way,Austin,TX,78745,(512) 555-8252,Signs & Graphics,32,7,25,Transit x21 · ProMaster x4,4.0,AS-VIO-F26
+Cornerstone Auto Glass,cornerstoneautoglass.com,9577 Trade Center Dr,Denver,CO,80219,(303) 555-6777,Glass,27,7,20,Express x20 · Transit x9,4.2,AS-VIO-F26
+Mesa Glass,mesaglass.com,5631 Service Rd,Denver,CO,80219,(303) 555-6267,Glass,31,11,20,Express x23 · Transit x10,4.1,AS-VIO-F26
+Precision Termite & Pest,precisiontermitepest.com,3655 Manufacturing Way,Nashville,TN,37211,(615) 555-9287,Pest Control,5,1,4,Express x3,3.8,AS-VIO-F26
+Summit Power Systems,summitpowersystems.com,9112 Trade Center Dr,Nashville,TN,37217,(615) 555-6225,Electrical,22,6,16,Transit x14 · ProMaster x6,3.4,AS-VIO-F26
+Mesa Sprinkler Systems,mesasprinklersystems.com,189 Service Rd,Houston,TX,77018,(713) 555-8520,Fire Protection,15,8,7,Transit 250 x9 · F-250 x3,4.6,AS-VIO-F26
+Cornerstone Signs & Graphics,cornerstonesignsgraphics.com,3411 Commerce St,Austin,TX,78753,(512) 555-7938,Signs & Graphics,18,2,16,Transit x14 · ProMaster x5,4.0,AS-VIO-F26
+Summit Mobile Welding,summitmobilewelding.com,8150 Fleet St,Phoenix,AZ,85040,(602) 555-9146,Services,15,12,3,F-350 x8 · F-450 x5,3.5,AS-VIO-F26
+Cornerstone Mechanical,cornerstonemechanical.com,4164 Industrial Blvd,Dallas,TX,75238,(214) 555-6031,Services,29,19,10,F-450 x17 · F-350 x2,4.5,AS-VIO-F26
+Patriot Facility Services,patriotfacilityservices.com,4283 Enterprise Ln,San Antonio,TX,78201,(210) 555-3678,Services,29,23,6,F-450 x23 · F-350 x9,4.2,AS-VIO-F26
+Cardinal Roofing,cardinalroofing.com,541 Fleet St,San Antonio,TX,78207,(210) 555-5978,Roofing,23,14,9,F-350 x12 · Ram 3500 x4,3.7,AS-VIO-F26
+Reliant Auto Glass,reliantautoglass.com,4610 Airport Pkwy,Nashville,TN,37203,(615) 555-8587,Glass,19,5,14,ProMaster x10 · Express x5,4.0,AS-VIO-F26
+Legacy Glass,legacyglass.com,3756 Airport Pkwy,Nashville,TN,37203,(615) 555-3482,Glass,7,2,5,Transit x4,2.8,AS-VIO-F26
+Ironclad Exterminators,ironcladexterminators.com,3227 Distribution Dr,San Antonio,TX,78207,(210) 555-9693,Pest Control,18,4,14,ProMaster City x11 · Transit x6,4.5,AS-VIO-F26
+Patriot Power Systems,patriotpowersystems.com,6173 Manufacturing Way,Phoenix,AZ,85040,(602) 555-1831,Electrical,30,4,26,ProMaster x22 · Express x5,4.8,AS-VIO-F26
+Mesa Metal Roofing,mesametalroofing.com,3988 Enterprise Ln,Houston,TX,77002,(713) 555-3173,Roofing,28,19,9,F-350 x16 · Ram 3500 x8,2.4,AS-VIO-F26
+Evergreen Fire Protection,evergreenfireprotection.com,6344 Industrial Blvd,Round Rock,TX,78664,(512) 555-8618,Fire Protection,19,9,10,Transit 250 x14 · F-250 x6,3.1,AS-VIO-F26
+Rapid Tree Service,rapidtreeservice.com,2041 Enterprise Ln,Denver,CO,80239,(303) 555-5426,Landscaping,29,18,11,Silverado 2500 x18 · F-350 x6,3.8,AS-VIO-F26
+Summit Electric,summitelectric.com,6301 Manufacturing Way,Phoenix,AZ,85003,(602) 555-9413,Electrical,8,2,6,ProMaster x6,4.7,AS-VIO-F26
+Frontier Sprinkler Systems,frontiersprinklersystems.com,9149 Manufacturing Way,Phoenix,AZ,85051,(602) 555-5460,Fire Protection,22,13,9,Transit 250 x12 · F-250 x6,2.5,AS-VIO-F26
+Summit Plumbing,summitplumbing.com,5981 Trade Center Dr,Round Rock,TX,78681,(512) 555-5814,Plumbing,25,10,15,Sprinter x19 · Transit x2,3.0,AS-VIO-F26
+Legacy Dock & Door,legacydockdoor.com,2771 Manufacturing Way,San Antonio,TX,78207,(210) 555-3552,Overhead Doors,10,5,5,F-250 x6 · Transit x3,3.9,AS-VIO-F26
+Blue Ridge Sprinkler Systems,blueridgesprinklersystems.com,8050 Service Rd,Round Rock,TX,78665,(512) 555-1981,Fire Protection,18,9,9,Transit 250 x11 · F-250 x2,4.8,AS-VIO-F26
+Sunbelt Fire & Safety,sunbeltfiresafety.com,4013 Manufacturing Way,Nashville,TN,37217,(615) 555-3019,Fire Protection,9,4,5,Transit 250 x7 · F-250 x3,2.8,AS-VIO-F26
+Ironclad Power Systems,ironcladpowersystems.com,1724 Frontage Rd,Austin,TX,78704,(512) 555-3595,Electrical,21,4,17,Transit x14 · ProMaster x2,2.4,AS-VIO-F26
+Precision Overhead Doors,precisionoverheaddoors.com,1283 Distribution Dr,Austin,TX,78753,(512) 555-8340,Overhead Doors,14,7,7,F-250 x10 · Transit x2,3.3,AS-VIO-F26
+Sunbelt Signs,sunbeltsigns.com,9296 Service Rd,Round Rock,TX,78664,(512) 555-6450,Signs & Graphics,5,2,3,Transit x3,3.6,AS-VIO-F26
+Evergreen Lawn & Grounds,evergreenlawngrounds.com,9037 Manufacturing Way,Denver,CO,80202,(303) 555-5929,Landscaping,6,4,2,F-250 x4,4.6,AS-VIO-F26
+Frontier Metal Roofing,frontiermetalroofing.com,1831 Frontage Rd,Nashville,TN,37207,(615) 555-9139,Roofing,20,15,5,Ram 3500 x15 · F-350 x4,4.1,AS-VIO-F26
+Capital Facility Services,capitalfacilityservices.com,4608 Airport Pkwy,Nashville,TN,37217,(615) 555-3470,Services,31,24,7,F-350 x19 · F-450 x7,4.0,AS-VIO-F26
+Guardian Fire & Safety,guardianfiresafety.com,7392 Manufacturing Way,San Antonio,TX,78228,(210) 555-3288,Fire Protection,31,16,15,Transit 250 x24 · F-250 x3,2.5,AS-VIO-F26
+Pioneer Roofing & Exteriors,pioneerroofingexteriors.com,2867 Industrial Blvd,Phoenix,AZ,85040,(602) 555-3464,Roofing,30,26,4,F-350 x23 · Ram 3500 x8,2.9,AS-VIO-F26
+Metro Roofing & Exteriors,metroroofingexteriors.com,5537 Industrial Blvd,Denver,CO,80219,(303) 555-5138,Roofing,23,16,7,F-350 x12 · Ram 3500 x4,3.8,AS-VIO-F26
+Sunbelt Sprinkler Systems,sunbeltsprinklersystems.com,308 Airport Pkwy,Dallas,TX,75201,(214) 555-3111,Fire Protection,10,4,6,Transit 250 x7 · F-250 x3,2.4,AS-VIO-F26
+Vanguard Fire & Safety,vanguardfiresafety.com,7526 Industrial Blvd,San Antonio,TX,78201,(210) 555-8232,Fire Protection,17,10,7,F-250 x13 · Transit 250 x4,4.0,AS-VIO-F26
+Sunbelt Electric,sunbeltelectric.com,8535 Manufacturing Way,Houston,TX,77018,(713) 555-4022,Electrical,7,1,6,ProMaster x4,3.5,AS-VIO-F26
+Summit Heating & Air,summitheatingair.com,9278 Enterprise Ln,San Antonio,TX,78240,(210) 555-1006,HVAC,31,4,27,Express x20 · Transit x5,3.8,AS-VIO-F26
+Vanguard Glass,vanguardglass.com,7090 Logistics Ave,Nashville,TN,37211,(615) 555-4496,Glass,10,3,7,Express x8 · ProMaster x2,4.1,AS-VIO-F26
+Guardian Plumbing,guardianplumbing.com,1289 Fleet St,Austin,TX,78753,(512) 555-6192,Plumbing,25,10,15,Sprinter x14 · Transit x5,3.2,AS-VIO-F26
+Guardian Glass,guardianglass.com,4932 Distribution Dr,Houston,TX,77002,(713) 555-6589,Glass,15,3,12,ProMaster x9 · Express x2,4.2,AS-VIO-F26
+Reliant Equipment Repair,reliantequipmentrepair.com,5577 Logistics Ave,Houston,TX,77061,(713) 555-7817,Services,5,4,1,F-450 x3,3.2,AS-VIO-F26
+Legacy Fire & Safety,legacyfiresafety.com,3283 Commerce St,Austin,TX,78758,(512) 555-5066,Fire Protection,21,10,11,Transit 250 x15 · F-250 x2,4.7,AS-VIO-F26
+Precision Dock & Door,precisiondockdoor.com,6205 Frontage Rd,Denver,CO,80202,(303) 555-5048,Overhead Doors,7,4,3,Transit x4,3.0,AS-VIO-F26
+Pioneer Electric,pioneerelectric.com,7190 Distribution Dr,Denver,CO,80216,(303) 555-2481,Electrical,31,11,20,Express x23 · ProMaster x4,4.2,AS-VIO-F26
+Lone Star Wraps & Signs,lonestarwrapssigns.com,4730 Manufacturing Way,Denver,CO,80239,(303) 555-7023,Signs & Graphics,13,5,8,ProMaster x7 · Sprinter x4,3.9,AS-VIO-F26
+Apex Wraps & Signs,apexwrapssigns.com,5857 Logistics Ave,Nashville,TN,37207,(615) 555-1670,Signs & Graphics,31,12,19,Transit x23 · ProMaster x3,4.8,AS-VIO-F26
+Allstar Electrical Services,allstarelectricalservices.com,5265 Enterprise Ln,San Antonio,TX,78228,(210) 555-2083,Electrical,15,6,9,Express x12 · Transit x3,3.2,AS-VIO-F26
+Precision Landscaping,precisionlandscaping.com,9693 Warehouse Way,Dallas,TX,75220,(214) 555-5028,Landscaping,11,8,3,F-250 x6 · F-350 x3,2.7,AS-VIO-F26
+Precision Pipeworks,precisionpipeworks.com,9300 Airport Pkwy,Denver,CO,80216,(303) 555-6899,Plumbing,12,3,9,Transit x6 · Sprinter x3,4.4,AS-VIO-F26
+Legacy Concrete,legacyconcrete.com,4747 Trade Center Dr,San Antonio,TX,78201,(210) 555-2561,Construction,7,5,2,F-350 x5,4.4,AS-VIO-F26
+Evergreen Glass,evergreenglass.com,4574 Distribution Dr,Houston,TX,77061,(713) 555-6119,Glass,19,5,14,Express x13 · ProMaster x6,3.8,AS-VIO-F26
+Metro Power Systems,metropowersystems.com,8804 Service Rd,Nashville,TN,37207,(615) 555-1822,Electrical,25,4,21,Transit x17 · ProMaster x8,4.6,AS-VIO-F26
+Vanguard Glass & Mirror,vanguardglassmirror.com,372 Manufacturing Way,Houston,TX,77018,(713) 555-9147,Glass,29,4,25,Transit x21 · ProMaster x6,2.5,AS-VIO-F26
+Vanguard Landscaping,vanguardlandscaping.com,9556 Logistics Ave,Houston,TX,77040,(713) 555-1468,Landscaping,32,22,10,F-350 x20 · F-250 x10,4.4,AS-VIO-F26
+Sunbelt Termite & Pest,sunbelttermitepest.com,6849 Airport Pkwy,Denver,CO,80219,(303) 555-1481,Pest Control,5,1,4,ProMaster City x3,3.7,AS-VIO-F26
+Frontier Climate Control,frontierclimatecontrol.com,7815 Distribution Dr,Phoenix,AZ,85040,(602) 555-9626,HVAC,7,2,5,ProMaster x4,4.2,AS-VIO-F26
+Reliant Rooter Services,reliantrooterservices.com,3239 Warehouse Way,Dallas,TX,75247,(214) 555-1261,Plumbing,14,3,11,ProMaster x8 · Sprinter x3,3.3,AS-VIO-F26
+Evergreen Equipment Repair,evergreenequipmentrepair.com,4648 Manufacturing Way,Austin,TX,78701,(512) 555-4055,Services,23,18,5,F-350 x13 · F-450 x3,4.1,AS-VIO-F26
+Reliant Climate Control,reliantclimatecontrol.com,3168 Distribution Dr,Austin,TX,78701,(512) 555-7350,HVAC,20,5,15,Express x12 · Transit x3,2.7,AS-VIO-F26
+Allstar Fire & Safety,allstarfiresafety.com,6025 Fleet St,Denver,CO,80202,(303) 555-5439,Fire Protection,11,5,6,F-250 x8 · Transit 250 x3,3.3,AS-VIO-F26

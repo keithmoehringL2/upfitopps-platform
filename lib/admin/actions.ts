@@ -189,16 +189,17 @@ export type PreviewResult =
   | { ok: true; result: Awaited<ReturnType<typeof data.previewImport>> }
   | { ok: false; error: string };
 
-/** Dry-run a mapped CSV for a distributor. */
+/** Dry-run a mapped CSV (and optional contacts CSV) for a distributor. */
 export async function previewImportAction(
   distributorId: string,
   csvText: string,
   columnMap: Record<string, string>,
+  contactsInput?: { csvText: string; columnMap: Record<string, string> },
 ): Promise<PreviewResult> {
   const ctx = await adminCtx();
   if (!ctx) return { ok: false, error: "Not signed in as an admin." };
   try {
-    return { ok: true, result: await data.previewImport(ctx, distributorId, csvText, columnMap) };
+    return { ok: true, result: await data.previewImport(ctx, distributorId, csvText, columnMap, contactsInput) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not preview the import." };
   }
@@ -212,11 +213,12 @@ export async function commitImportAction(
   overrides: { owner?: boolean },
   filename: string,
   decisions: ImportDecisions = {},
-): Promise<{ ok: true; batchId: string; counts: { rows: number; created: number; updated: number; skipped: number } } | { ok: false; error: string }> {
+  contactsInput?: { csvText: string; columnMap: Record<string, string> },
+): Promise<{ ok: true; batchId: string; counts: { rows: number; created: number; updated: number; skipped: number; contactCreated: number; contactUpdated: number; contactSkipped: number } } | { ok: false; error: string }> {
   const ctx = await adminCtx();
   if (!ctx) return { ok: false, error: "Not signed in as an admin." };
   try {
-    const res = await data.commitImport(ctx, distributorId, csvText, columnMap, overrides, filename, decisions);
+    const res = await data.commitImport(ctx, distributorId, csvText, columnMap, overrides, filename, decisions, contactsInput);
     revalidatePath(`/distributors/${distributorId}`);
     revalidatePath("/");
     return { ok: true, ...res };

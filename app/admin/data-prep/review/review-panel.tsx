@@ -1,0 +1,538 @@
+"use client";
+
+import { useEffect, useRef, useState, useTransition, type CSSProperties } from "react";
+
+import {
+  commitSpotCheckAction,
+  ensureContactSpotCheckAction,
+  listReviewItemsAction,
+  listRunsAction,
+  resolveReviewItemAction,
+  updateCompanyFieldsAction,
+  type ReviewCompanyField,
+  type ReviewItem,
+  type RunSummary,
+} from "@/lib/prep/panel-actions";
+
+interface Distributor { id: string; name: string; }
+
+const QUEUE_LABELS: Record<string, string> = {
+  M1: "Match review", M2: "List confirmations", M3: "VIO entity check",
+  M4: "Identity & name", M5: "Contact spot-check", M6: "Preview errors",
+};
+
+// A friendlier "type" than the raw queue — M4 splits into three real cases.
+function itemType(it: ReviewItem): string {
+  const kind = ((it.payload ?? {}) as Payload).kind as string | undefined;
+  if (it.queue === "M1") return "duplicate";
+  if (it.queue === "M4") {
+    if (kind === "site_blocked") return "site_blocked";
+    if (kind === "site_location") return "site_location";
+    return "identity";
+  }
+  if (it.queue === "M5") return "contact";
+  return it.queue;
+}
+const TYPE_LABELS: Record<string, string> = {
+  duplicate: "Possible duplicate",
+  site_blocked: "Website blocked",
+  site_location: "Address differs (site vs Google)",
+  identity: "Name / identity",
+  contact: "Contact spot-check",
+  M2: "List confirmations", M3: "VIO entity check", M6: "Preview errors",
+};
+const REASON_CODES = ["confirmed_match", "not_a_match", "keep_separate", "corrected", "excluded", "verified"];
+const COMPANY_FIELDS: [ReviewCompanyField, string][] = [
+  ["name", "Company name"], ["address", "Street"], ["city", "City"],
+  ["state", "State"], ["zip5", "ZIP"], ["phone", "Phone"],
+];
+
+type Payload = Record<string, unknown>;
+
+function itemTitle(it: ReviewItem): string {
+  const p = (it.payload ?? {}) as Payload;
+  const kind = p.kind as string | undefined;
+  const reason = p.reason as string | undefined;
+  if (kind === "site_location") {
+    if (reason === "site_diff_city") return "Website address is in a different city than the Google listing";
+    if (reason === "site_nearest_no_match") return "No site location clearly matched the listing — nearest one used";
+    return "Website location differs from the Google listing";
+  }
+  if (kind === "site_blocked") return "Website couldn't be read (blocked) — verify in a browser";
+  if (it.queue === "M1") return "Possible duplicate — two records may be the same company";
+  if (it.queue === "M4") return "Business name / identity needs confirming";
+  if (it.queue === "M5") return "Contact spot-check";
+  return QUEUE_LABELS[it.queue] ?? it.queue;
+}
+
+function fmtAddr(a: unknown): string {
+  if (!a || typeof a !== "object") return "—";
+  const o = a as Record<string, unknown>;
+  const s = (k: string) => (typeof o[k] === "string" ? (o[k] as string) : "");
+  const line1 = [s("street"), s("unit")].filter(Boolean).join(" ");
+  const line2 = [s("city"), s("state"), s("zip5")].filter(Boolean).join(", ");
+  const parts = [line1, line2].filter(Boolean).join(" · ");
+  const phone = s("phone");
+  return [parts, phone].filter(Boolean).join(" — ") || "—";
+}
+
+const detailLabel: React.CSSProperties = { fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4, color: "var(--neutral-600)" };
+const contactsHeading: React.CSSProperties = { fontSize: 13, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.6, color: "var(--accent-700, #4338ca)", borderBottom: "2px solid var(--accent-200, #c7d2fe)", paddingBottom: 3, marginTop: 2 };
+
+function ItemDetails({ payload }: { payload: unknown }) {
+  const p = (payload ?? {}) as Payload;
+  // Site-location: show Google listing vs the website value side by side.
+  if (p.google && p.chosen) {
+    return (
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 8, background: "var(--neutral-100, #f5f5f4)" }}>
+          <div style={detailLabel}>Google listing</div>
+          <div style={{ fontSize: 13 }}>{fmtAddr(p.google)}</div>
+        </div>
+        <div style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 8, background: "var(--accent-100, #eef2ff)" }}>
+          <div style={detailLabel}>Website (chosen)</div>
+          <div style={{ fontSize: 13 }}>{fmtAddr(p.chosen)}</div>
+        </div>
+      </div>
+    );
+  }
+  // Otherwise show a few known fields, readably.
+  const rows: [string, string][] = [];
+  if (typeof p.root_domain === "string") rows.push(["Domain", p.root_domain]);
+  if (typeof p.score === "number") rows.push(["Match score", String(p.score)]);
+  if (Array.isArray(p.site_names) && p.site_names.length) rows.push(["Names on site", (p.site_names as unknown[]).join(", ")]);
+  if (p.has_signal === false) rows.push(["Site signal", "no phone/address found on the site"]);
+  if (typeof p.reason === "string") rows.push(["Reason", p.reason]);
+  if (!rows.length) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      {rows.map(([k, v]) => (
+        <div key={k} style={{ fontSize: 13 }}><span style={detailLabel}>{k}:</span> {v}</div>
+      ))}
+    </div>
+  );
+}
+
+// Inline-edit field: shows as plain text, becomes an input on hover/focus. Value
+// lives in local card state; nothing is written until Resolve. (`.ie` styles are
+// injected once at the panel root.)
+function InlineField({ value, onChange, placeholder, style }: { value: string; onChange: (v: string) => void; placeholder?: string; style?: CSSProperties }) {
+  return <input className="ie" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} style={style} />;
+}
+
+interface DraftContact { id: string | null; firstName: string; lastName: string; title: string; dm: boolean; key: string }
+
+// One editable "form" card used for the Contact spot-check (M5) and the
+// Identity & name / blocked-site (M4) queues: company name + website on top, the
+// address block (street/city/state/zip on one row) + phone/email, then every
+// contact (first/last/title + decision-maker), all inline-editable. For M4 a
+// context banner shows why it's flagged, plus a Google-vs-website compare and
+// quick-fill when present. Resolve commits the whole card (company + contacts) to
+// the records; Exclude holds it back; Skip defers. Reason code sits left of Resolve.
+function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => void }) {
+  const c = item.company;
+  const p = (item.payload ?? {}) as Payload;
+  const showContext = item.queue !== "M5"; // M5 (spot-check) has no meaningful flag reason
+  const hasCompare = Boolean(p.google) && Boolean(p.chosen);
+  const [co, setCo] = useState(() => ({
+    name: c?.name ?? "", website: c?.website ?? "", address: c?.address ?? "",
+    city: c?.city ?? "", state: c?.state ?? "", zip5: c?.zip5 ?? "",
+    phone: c?.phone ?? "", email: c?.email ?? "",
+  }));
+  const [contacts, setContacts] = useState<DraftContact[]>(() =>
+    item.contacts.map((k, i) => ({ id: k.id, firstName: k.firstName ?? "", lastName: k.lastName ?? "", title: k.title ?? "", dm: k.isSuggestedDecisionMaker, key: k.id ?? `init-${i}` })),
+  );
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [reason, setReason] = useState("");
+  const [err, setErr] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const nextKey = useRef(0);
+
+  const setField = (f: keyof typeof co, v: string) => setCo((p) => ({ ...p, [f]: v }));
+  function fillFrom(src: unknown) {
+    const o = (src ?? {}) as Record<string, string>;
+    const addr = [o.street, o.unit].filter(Boolean).join(" ");
+    setCo((prev) => ({ ...prev, address: addr || prev.address, city: o.city ?? prev.city, state: o.state ?? prev.state, zip5: o.zip5 ?? prev.zip5, phone: o.phone ?? prev.phone }));
+  }
+  const patch = (key: string, p: Partial<DraftContact>) => setContacts((cur) => cur.map((x) => (x.key === key ? { ...x, ...p } : x)));
+  function removeRow(x: DraftContact) {
+    if (x.id) setRemoved((r) => [...r, x.id!]);
+    setContacts((cur) => cur.filter((y) => y.key !== x.key));
+  }
+  const addRow = () => setContacts((cur) => [...cur, { id: null, firstName: "", lastName: "", title: "", dm: false, key: `new-${nextKey.current++}` }]);
+
+  function run(fn: () => Promise<{ ok: true } | { error: string }>) {
+    start(async () => {
+      const r = await fn();
+      if ("error" in r) { setMsg(`Couldn't save: ${r.error}`); return; }
+      setMsg(null); onReload();
+    });
+  }
+  function resolve() {
+    if (!reason) { setErr(true); return; }
+    run(() => commitSpotCheckAction(item.id, {
+      companyId: c?.id ?? null,
+      company: co,
+      contacts: contacts.map((x) => ({ id: x.id ?? undefined, firstName: x.firstName, lastName: x.lastName, title: x.title, isSuggestedDecisionMaker: x.dm })),
+      removedContactIds: removed,
+    }, reason));
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
+      {showContext && (
+        <div style={{ fontSize: 13, fontWeight: 600, color: "var(--warning-800, #92400e)", background: "var(--warning-100, #fef3c7)", padding: "6px 10px", borderRadius: 8 }}>
+          {itemTitle(item)}
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
+        <InlineField value={co.name} onChange={(v) => setField("name", v)} placeholder="Company name" style={{ fontSize: 18, fontWeight: 600, flex: "1 1 240px" }} />
+        <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+          <InlineField value={co.website} onChange={(v) => setField("website", v)} placeholder="website" style={{ fontSize: 13, color: "var(--accent-700)", minWidth: 200, textAlign: "right" }} />
+          {item.link && (
+            <a href={item.link} target="_blank" rel="noopener noreferrer" className="btn" style={{ fontSize: 13, textDecoration: "none", whiteSpace: "nowrap" }}>Open website ↗</a>
+          )}
+        </div>
+      </div>
+
+      {hasCompare && <ItemDetails payload={item.payload} />}
+      {hasCompare && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
+          <span style={detailLabel}>Fill from:</span>
+          <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.google)} disabled={pending}>Google listing</button>
+          <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.chosen)} disabled={pending}>Website</button>
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "2.2fr 1.3fr 0.7fr 0.9fr", gap: 6 }}>
+        <InlineField value={co.address} onChange={(v) => setField("address", v)} placeholder="Street" style={{ fontSize: 13 }} />
+        <InlineField value={co.city} onChange={(v) => setField("city", v)} placeholder="City" style={{ fontSize: 13 }} />
+        <InlineField value={co.state} onChange={(v) => setField("state", v)} placeholder="State" style={{ fontSize: 13 }} />
+        <InlineField value={co.zip5} onChange={(v) => setField("zip5", v)} placeholder="ZIP" style={{ fontSize: 13 }} />
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+        <InlineField value={co.phone} onChange={(v) => setField("phone", v)} placeholder="Phone" style={{ fontSize: 13 }} />
+        <InlineField value={co.email} onChange={(v) => setField("email", v)} placeholder="Email" style={{ fontSize: 13 }} />
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={contactsHeading}>Contacts</div>
+        {contacts.length === 0 && <div style={{ fontSize: 13, color: "var(--neutral-600)" }}>No contacts. Add one if you found a real person.</div>}
+        {contacts.map((x) => (
+          <div key={x.key} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.4fr auto auto", gap: 6, alignItems: "center" }}>
+            <InlineField value={x.firstName} onChange={(v) => patch(x.key, { firstName: v })} placeholder="First" style={{ fontSize: 13 }} />
+            <InlineField value={x.lastName} onChange={(v) => patch(x.key, { lastName: v })} placeholder="Last" style={{ fontSize: 13 }} />
+            <InlineField value={x.title} onChange={(v) => patch(x.key, { title: v })} placeholder="Title" style={{ fontSize: 13 }} />
+            <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12, whiteSpace: "nowrap" }}>
+              <input type="checkbox" checked={x.dm} onChange={(e) => patch(x.key, { dm: e.target.checked })} />
+              Decision-maker
+            </label>
+            <button className="btn" title="Remove contact" style={{ fontSize: 13, padding: "2px 9px", lineHeight: 1 }} onClick={() => removeRow(x)}>×</button>
+          </div>
+        ))}
+        <button className="btn" style={{ fontSize: 12, alignSelf: "flex-start" }} onClick={addRow}>+ Add contact</button>
+      </div>
+
+      {msg && <div style={{ fontSize: 12, color: "var(--danger-600, #dc2626)" }}>{msg}</div>}
+
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <select
+          className="input"
+          value={reason}
+          onChange={(e) => { setReason(e.target.value); setErr(false); }}
+          style={{ fontSize: 13, borderColor: err ? "var(--danger-500, #dc2626)" : undefined }}
+        >
+          <option value="">Reason code…</option>
+          {REASON_CODES.map((rc) => <option key={rc} value={rc}>{rc}</option>)}
+        </select>
+        <button className="btn btn-primary" onClick={resolve} disabled={pending || !reason}>Resolve</button>
+        <button className="btn" onClick={() => run(() => resolveReviewItemAction(item.id, "resolved", reason || "excluded", "exclude"))} disabled={pending}>Exclude</button>
+        <button className="btn" onClick={() => run(() => resolveReviewItemAction(item.id, "skipped", "skipped"))} disabled={pending}>Skip</button>
+        {err && <span style={{ fontSize: 12, color: "var(--danger-600, #dc2626)" }}>← pick a reason code first</span>}
+      </div>
+    </div>
+  );
+}
+
+export function ReviewPanel({ distributors, tool }: { distributors: Distributor[]; tool?: string }) {
+  const [distId, setDistId] = useState<string>("");
+  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [runId, setRunId] = useState<string>("");
+  const [items, setItems] = useState<ReviewItem[]>([]);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [typeFilter, setTypeFilter] = useState<string>("");
+  const [errId, setErrId] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState<Record<string, boolean>>({}); // by item id
+  const [drafts, setDrafts] = useState<Record<string, Partial<Record<ReviewCompanyField, string>>>>({}); // by company id
+  const [savedCo, setSavedCo] = useState<Record<string, boolean>>({}); // by company id
+  const [pending, start] = useTransition();
+
+  useEffect(() => {
+    start(async () => {
+      const r = await listRunsAction(distId || undefined, tool);
+      setRuns(r); setRunId(""); setItems([]);
+    });
+  }, [distId, tool]);
+
+  function loadItems(id: string) {
+    setRunId(id); setMsg(null); setTypeFilter("");
+    start(async () => {
+      await ensureContactSpotCheckAction(id); // M5: top 10% by priority with contacts
+      setItems(await listReviewItemsAction(id));
+    });
+  }
+
+  function reloadItems() {
+    if (!runId) return;
+    start(async () => { setItems(await listReviewItemsAction(runId)); setMsg(null); });
+  }
+
+  function resolve(item: ReviewItem, decision: "resolved" | "skipped", act?: "exclude" | "keep_separate" | "merge") {
+    // Skip and Exclude carry their own implicit reason; resolve / keep-separate need a code.
+    let reason = reasons[item.id] || "";
+    if (!reason && decision === "skipped") reason = "skipped";
+    if (!reason && act === "exclude") reason = "excluded";
+    if (decision === "resolved" && act !== "exclude" && !reason) {
+      setErrId(item.id);
+      return;
+    }
+    start(async () => {
+      const r = await resolveReviewItemAction(item.id, decision, reason, act);
+      if ("error" in r) { setMsg(`Couldn't save: ${r.error}`); return; }
+      setItems(await listReviewItemsAction(runId));
+      setMsg(null); setErrId(null);
+    });
+  }
+
+  function toggleEditor(it: ReviewItem) {
+    if (!it.company) return;
+    const cid = it.company.id;
+    setEditOpen((p) => ({ ...p, [it.id]: !p[it.id] }));
+    setDrafts((p) => p[cid] ? p : ({
+      ...p,
+      [cid]: {
+        name: it.company!.name ?? "", address: it.company!.address ?? "", city: it.company!.city ?? "",
+        state: it.company!.state ?? "", zip5: it.company!.zip5 ?? "", phone: it.company!.phone ?? "",
+      },
+    }));
+  }
+  function setField(cid: string, f: ReviewCompanyField, v: string) {
+    setDrafts((p) => ({ ...p, [cid]: { ...p[cid], [f]: v } }));
+    setSavedCo((p) => ({ ...p, [cid]: false }));
+  }
+  function fillFrom(cid: string, src: unknown) {
+    const o = (src ?? {}) as Record<string, string>;
+    const addr = [o.street, o.unit].filter(Boolean).join(" ");
+    setDrafts((p) => ({ ...p, [cid]: { ...p[cid], address: addr || p[cid]?.address || "", city: o.city ?? "", state: o.state ?? "", zip5: o.zip5 ?? "", phone: o.phone ?? "" } }));
+    setSavedCo((p) => ({ ...p, [cid]: false }));
+  }
+  function saveCompany(cid: string) {
+    const d = drafts[cid];
+    if (!d) return;
+    start(async () => {
+      const r = await updateCompanyFieldsAction(cid, d);
+      if ("error" in r) { setMsg(`Couldn't save: ${r.error}`); return; }
+      setItems((cur) => cur.map((it) => (it.company?.id === cid ? { ...it, company: r.company } : it)));
+      setSavedCo((p) => ({ ...p, [cid]: true }));
+      setMsg(null);
+    });
+  }
+
+  // Counts per type (across all loaded items) for the filter; then the filtered view.
+  const typeCounts = items.reduce<Record<string, number>>((acc, it) => {
+    const t = itemType(it); acc[t] = (acc[t] ?? 0) + 1; return acc;
+  }, {});
+  const shown = typeFilter ? items.filter((it) => itemType(it) === typeFilter) : items;
+  const byQueue = shown.reduce<Record<string, ReviewItem[]>>((acc, it) => {
+    (acc[it.queue] ??= []).push(it); return acc;
+  }, {});
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 900 }}>
+      <style>{`
+        .ie { border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 2px 6px; font: inherit; color: inherit; width: 100%; box-sizing: border-box; }
+        .ie:hover { background: var(--neutral-100, #f5f5f4); }
+        .ie:focus { border-color: var(--accent-500, #6366f1); background: #fff; outline: none; }
+        .ie::placeholder { color: var(--neutral-500, #a3a3a3); }
+      `}</style>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 600 }}>Review panel</h1>
+        <p style={{ margin: 0, fontSize: 14, color: "var(--neutral-800)" }}>
+          Work the open review queues. Each decision needs a reason code (RV-2); resolving a match-review
+          item clears the hold so the records can export, excluding sends them to holdback (RV-4).
+        </p>
+      </div>
+
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          Distributor
+          <select className="input" value={distId} onChange={(e) => setDistId(e.target.value)}>
+            <option value="">All</option>
+            {distributors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, minWidth: 320 }}>
+          Run
+          <select className="input" value={runId} onChange={(e) => e.target.value && loadItems(e.target.value)}>
+            <option value="">Select a run…</option>
+            {runs.map((r) => (
+              <option key={r.id} value={r.id}>{r.name ? `${r.name} · ` : ""}{r.tool} · {r.status} · {r.startedAt ? new Date(r.startedAt).toLocaleString() : "—"}</option>
+            ))}
+          </select>
+        </label>
+        {runId && items.length > 0 && (
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, minWidth: 220 }}>
+            Type
+            <select className="input" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+              <option value="">All types ({items.length})</option>
+              {Object.keys(typeCounts).sort().map((t) => (
+                <option key={t} value={t}>{TYPE_LABELS[t] ?? t} ({typeCounts[t]})</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+
+      {pending && <div style={{ fontSize: 13, color: "var(--neutral-700)" }}>Loading…</div>}
+      {msg && <div style={{ fontSize: 13, color: "var(--accent-700)" }}>{msg}</div>}
+
+      {runId && !pending && items.length === 0 && (
+        <div style={{ fontSize: 14, color: "var(--neutral-700)" }}>No open review items for this run. 🎉</div>
+      )}
+      {runId && !pending && items.length > 0 && shown.length === 0 && (
+        <div style={{ fontSize: 14, color: "var(--neutral-700)" }}>No items of this type. <button className="btn" style={{ fontSize: 12 }} onClick={() => setTypeFilter("")}>Show all</button></div>
+      )}
+
+      {Object.keys(byQueue).sort().map((q) => (
+        <section key={q} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <h3 style={{ margin: 0, fontSize: 15 }}>{q} · {QUEUE_LABELS[q]} <span style={{ color: "var(--neutral-600)", fontWeight: 400 }}>({byQueue[q].length})</span></h3>
+          {byQueue[q].map((it) => it.queue === "M5" || it.queue === "M4" ? (
+            <ReviewFormCard key={it.id} item={it} onReload={reloadItems} />
+          ) : (
+            <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
+              <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{itemTitle(it)}</div>
+                {it.link && (
+                  <a
+                    href={it.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn"
+                    style={{ fontSize: 13, textDecoration: "none", whiteSpace: "nowrap" }}
+                  >
+                    Open website ↗
+                  </a>
+                )}
+              </div>
+              {(() => {
+                const rn = (it.payload as Payload)?.record_name;
+                const name = typeof rn === "string" ? rn : it.company?.name ?? null;
+                return name ? (
+                  <div style={{ fontSize: 13, color: "var(--neutral-800)" }}>
+                    <span style={detailLabel}>Company:</span> {name}
+                  </div>
+                ) : null;
+              })()}
+              <ItemDetails payload={it.payload} />
+
+              {it.contacts.length > 0 ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "8px 10px", borderRadius: 8, background: "var(--neutral-100, #f5f5f4)" }}>
+                  <div style={detailLabel}>Contacts</div>
+                  {it.contacts.map((k) => {
+                    const nm = [k.firstName, k.lastName].filter(Boolean).join(" ") || "(no name)";
+                    const meta = [k.title, k.email, k.phone].filter(Boolean).join(" · ");
+                    return (
+                      <div key={k.id} style={{ fontSize: 13 }}>
+                        <strong>{nm}</strong>
+                        {k.isSuggestedDecisionMaker && (
+                          <span style={{ marginLeft: 6, fontSize: 11, padding: "1px 6px", borderRadius: 999, background: "var(--accent-100, #eef2ff)", color: "var(--accent-700)" }}>decision-maker</span>
+                        )}
+                        {k.currentStatus && k.currentStatus !== "current" && (
+                          <span style={{ marginLeft: 6, fontSize: 11, color: "var(--neutral-600)" }}>({k.currentStatus})</span>
+                        )}
+                        {meta && <div style={{ color: "var(--neutral-700)" }}>{meta}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {it.company && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <button
+                    className="btn"
+                    style={{ fontSize: 13, alignSelf: "flex-start" }}
+                    onClick={() => toggleEditor(it)}
+                    disabled={pending}
+                  >
+                    {editOpen[it.id] ? "Hide company fields" : "Edit company fields"}
+                  </button>
+                  {editOpen[it.id] && drafts[it.company.id] && (() => {
+                    const cid = it.company.id;
+                    const p = (it.payload ?? {}) as Payload;
+                    return (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 12px", borderRadius: 8, background: "var(--neutral-100, #f5f5f4)" }}>
+                        {Boolean(p.google) && Boolean(p.chosen) && (
+                          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
+                            <span style={detailLabel}>Fill from:</span>
+                            <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(cid, p.google)} disabled={pending}>Google listing</button>
+                            <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(cid, p.chosen)} disabled={pending}>Website</button>
+                          </div>
+                        )}
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
+                          {COMPANY_FIELDS.map(([f, label]) => (
+                            <label key={f} style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
+                              {label}
+                              <input
+                                className="input"
+                                style={{ fontSize: 13, background: "#fff" }}
+                                value={drafts[cid]?.[f] ?? ""}
+                                onChange={(e) => setField(cid, f, e.target.value)}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                          <button className="btn btn-primary" style={{ fontSize: 13 }} onClick={() => saveCompany(cid)} disabled={pending}>Save fields</button>
+                          {savedCo[cid] && <span style={{ fontSize: 12, color: "var(--success-700, #15803d)" }}>Saved ✓</span>}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <select
+                  className="input"
+                  value={reasons[it.id] ?? ""}
+                  onChange={(e) => { setReasons((p) => ({ ...p, [it.id]: e.target.value })); if (errId === it.id) setErrId(null); }}
+                  style={{ fontSize: 13, borderColor: errId === it.id ? "var(--danger-500, #dc2626)" : undefined }}
+                >
+                  <option value="">Reason code…</option>
+                  {REASON_CODES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                {q === "M1" ? (
+                  <button className="btn btn-primary" onClick={() => resolve(it, "resolved", "keep_separate")} disabled={pending || !reasons[it.id]}>Keep separate</button>
+                ) : (
+                  <button className="btn btn-primary" onClick={() => resolve(it, "resolved")} disabled={pending || !reasons[it.id]}>Resolve</button>
+                )}
+                <button className="btn" onClick={() => resolve(it, "resolved", "exclude")} disabled={pending}>Exclude</button>
+                <button className="btn" onClick={() => resolve(it, "skipped")} disabled={pending}>Skip</button>
+                {errId === it.id && (
+                  <span style={{ fontSize: 12, color: "var(--danger-600, #dc2626)" }}>← pick a reason code first</span>
+                )}
+                {!reasons[it.id] && errId !== it.id && (
+                  <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>Pick a reason code to resolve</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}

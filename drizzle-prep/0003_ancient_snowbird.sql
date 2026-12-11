@@ -1,0 +1,1 @@
+ALTER TABLE "prep_web_pages" ADD COLUMN "content" text;
