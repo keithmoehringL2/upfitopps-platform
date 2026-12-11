@@ -48,6 +48,56 @@ def drop_reviewer_names(people: list[dict]) -> list[dict]:
     """Remove review/testimonial authors from an extracted people list."""
     return [p for p in people if not is_reviewer_person(p)]
 
+
+def _name_matches_local(first: str, last: str, local: str) -> bool:
+    lp = re.sub(r"[^a-z0-9]", "", local.lower())
+    fn = re.sub(r"[^a-z]", "", (first or "").lower())
+    ln = re.sub(r"[^a-z]", "", (last or "").lower())
+    if fn and ln:
+        if fn in lp and ln in lp:
+            return True
+        if lp in (fn + ln, ln + fn, fn[0] + ln, fn + ln[0]):  # jsmith / smithj / johns
+            return True
+    if fn and len(fn) >= 3 and lp == fn:
+        return True
+    if ln and len(ln) >= 3 and lp == ln:
+        return True
+    return False
+
+
+def assign_emails(people: list[dict], emails: list[str], site_domain: str | None = None) -> list[dict]:
+    """Attach a page email to a person who has none: first by matching the email's
+    local-part to the person's name (any domain — a small shop's gmail still
+    counts), then — if exactly one person still lacks an email and exactly one
+    email is unused — attach that one. Free-mail addresses are kept in the list,
+    but the single/single backstop only auto-attaches an email on the site's own
+    domain, so a stray vendor/free-mail address is never pinned to a person.
+    Never overwrites an email already set."""
+    if not emails or not people:
+        return people
+    sd = (site_domain or "").strip().lower()
+    # Prefer the business's own domain in both passes.
+    if sd:
+        emails = sorted(emails, key=lambda e: 0 if e.split("@", 1)[1] == sd else 1)
+    used = {(p.get("email") or "").strip().lower() for p in people if p.get("email")}
+    for p in people:
+        if p.get("email"):
+            continue
+        for e in emails:
+            if e in used:
+                continue
+            if _name_matches_local(p.get("first_name") or "", p.get("last_name") or "", e.split("@", 1)[0]):
+                p["email"] = e
+                used.add(e)
+                break
+    no_email = [p for p in people if not p.get("email")]
+    unused = [e for e in emails if e not in used]
+    if sd:
+        unused = [e for e in unused if e.split("@", 1)[1] == sd]  # backstop: same-domain only
+    if len(no_email) == 1 and len(unused) == 1:
+        no_email[0]["email"] = unused[0]
+    return people
+
 _COPYRIGHT_YEAR = re.compile(
     r"(?:©|&copy;|copyright)[^0-9]{0,15}((?:19|20)\d{2})(?:\s*[-–—]\s*((?:19|20)\d{2}))?",
     re.IGNORECASE,

@@ -15,14 +15,6 @@ import {
 
 interface Distributor { id: string; name: string; }
 
-const STATE_LABELS: Record<string, string> = {
-  ready: "Ready", in_progress: "Needs review", held: "Held back", exported: "Exported",
-};
-const QUEUE_LABELS: Record<string, string> = {
-  M1: "Match review", M2: "List confirmations", M3: "VIO entity check",
-  M4: "Identity & name", M5: "Contact spot-check", M6: "Preview errors",
-};
-
 function download(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
   const a = document.createElement("a");
@@ -82,15 +74,13 @@ export function ExportDashboard({ distributors, tool }: { distributors: Distribu
     });
   }
 
-  const cell: React.CSSProperties = { padding: "6px 10px", borderBottom: "1px solid var(--divider)" };
-
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 900 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 600 }}>Export &amp; dashboard</h1>
+        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 600 }}>Export</h1>
         <p style={{ margin: 0, fontSize: 14, color: "var(--neutral-800)" }}>
-          A run&apos;s stage counts and record states, then select ready records, preview and export the
-          import-ready companies.csv + contacts.csv. Records in match review aren&apos;t ready (EX-2).
+          Pick a run, then preview and export the import-ready companies.csv + contacts.csv.
+          Records with an open review aren&apos;t confirmed yet (EX-2).
         </p>
       </div>
 
@@ -119,13 +109,6 @@ export function ExportDashboard({ distributors, tool }: { distributors: Distribu
 
       {dash && (
         <>
-          {dash.existingPlatformCompanies > 0 && (
-            <div style={{ padding: "10px 14px", borderRadius: 8, background: "var(--warning-100, #fff7ed)", border: "1px solid var(--warning-300, #fed7aa)", fontSize: 13 }}>
-              <strong>Heads up (EX-5):</strong> this distributor already has {dash.existingPlatformCompanies} companies
-              in the platform. Consider merging with the platform export before exporting a processor file on its own.
-            </div>
-          )}
-
           <section style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
             <div style={{ flex: "1 1 180px", padding: "12px 16px", borderRadius: 10, border: "1px solid var(--success-300, #bbf7d0)", background: "var(--success-100, #f0fdf4)" }}>
               <div style={{ fontSize: 13, color: "var(--neutral-700)" }}>Confirmed · ready to export</div>
@@ -138,58 +121,6 @@ export function ExportDashboard({ distributors, tool }: { distributors: Distribu
               <div style={{ fontSize: 12, color: "var(--neutral-600)" }}>Held or flagged — work in Review first</div>
             </div>
           </section>
-
-          <section style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
-            <div>
-              <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Records by state</h3>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                {["ready", "in_progress", "held", "exported"].map((k) => (
-                  <span key={k} className="tag" style={{ fontSize: 13 }}>
-                    {STATE_LABELS[k]}: <strong>{dash.stateCounts[k] ?? 0}</strong>
-                  </span>
-                ))}
-                <span className="tag" style={{ fontSize: 13 }}>Source records: <strong>{dash.sourceRecordCount}</strong></span>
-              </div>
-            </div>
-            <div>
-              <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Open review items</h3>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                {Object.keys(QUEUE_LABELS).map((q) => (
-                  <span key={q} className="tag" style={{ fontSize: 13 }}>
-                    {q} {QUEUE_LABELS[q]}: <strong>{dash.reviewOpenByQueue[q] ?? 0}</strong>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          {dash.searchRounds.length > 0 && (
-            <div>
-              <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Search coverage</h3>
-              <table className="table" style={{ fontSize: 13 }}>
-                <thead><tr><th style={cell}>Round</th><th style={cell}>Searches</th><th style={cell}>New places</th></tr></thead>
-                <tbody>
-                  {dash.searchRounds.map((r) => (
-                    <tr key={r.round}><td style={cell}>{r.round}</td><td style={cell}>{r.searches}</td><td style={cell}>{r.newPlaceIds}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {dash.stageTimings.length > 0 && (
-            <div>
-              <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Stage timings</h3>
-              <table className="table" style={{ fontSize: 13 }}>
-                <thead><tr><th style={cell}>Stage</th><th style={cell}>Records</th><th style={cell}>Seconds</th></tr></thead>
-                <tbody>
-                  {dash.stageTimings.map((t, i) => (
-                    <tr key={i}><td style={cell}>{t.stage}</td><td style={cell}>{t.records ?? "—"}</td><td style={cell}>{t.seconds ?? "—"}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
 
           <section style={{ display: "flex", flexDirection: "column", gap: 12, padding: "16px 18px", border: "1px solid var(--divider)", borderRadius: 10 }}>
             <h3 style={{ margin: 0, fontSize: 15 }}>Export records (EX-3)</h3>

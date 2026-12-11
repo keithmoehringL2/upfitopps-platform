@@ -79,5 +79,34 @@ dropped = ct.drop_reviewer_names([
 ])
 check("drop_reviewer_names keeps staff", [p["first_name"] for p in dropped], ["Shawn"])
 
+# --- assign_emails (recover emails the AI missed) ---
+a1 = ct.assign_emails([{"first_name": "Jane", "last_name": "Doe"}], ["jane.doe@acme.com"])
+check("assign by full name local-part", a1[0].get("email"), "jane.doe@acme.com")
+a2 = ct.assign_emails([{"first_name": "Jane", "last_name": "Doe"}], ["jdoe@acme.com"])
+check("assign by initial+last", a2[0].get("email"), "jdoe@acme.com")
+a3 = ct.assign_emails([{"first_name": "Jane", "last_name": "Doe", "email": "set@acme.com"}], ["jane@acme.com"])
+check("assign never overwrites", a3[0].get("email"), "set@acme.com")
+a4 = ct.assign_emails([{"first_name": "Bob", "last_name": "Lee"}], ["info@acme.com"])
+check("assign single person single email (generic)", a4[0].get("email"), "info@acme.com")
+a5 = ct.assign_emails(
+    [{"first_name": "Bob", "last_name": "Lee"}, {"first_name": "Sue", "last_name": "Kim"}],
+    ["info@acme.com"],
+)
+check("assign skips generic when 2 people", [p.get("email") for p in a5], [None, None])
+a6 = ct.assign_emails([{"first_name": "Al", "last_name": "Roe"}], [])
+check("assign no emails noop", a6[0].get("email"), None)
+# site_domain: backstop attaches a same-domain email, never an off-domain/free one
+a7 = ct.assign_emails([{"first_name": "Bob", "last_name": "Lee"}], ["info@acme.com"], "acme.com")
+check("backstop attaches same-domain", a7[0].get("email"), "info@acme.com")
+a8 = ct.assign_emails([{"first_name": "Bob", "last_name": "Lee"}], ["bob123@gmail.com"], "acme.com")
+check("backstop skips off-domain free-mail", a8[0].get("email"), None)
+a9 = ct.assign_emails([{"first_name": "Bob", "last_name": "Lee"}], ["boblee@gmail.com"], "acme.com")
+check("name-match still attaches free-mail", a9[0].get("email"), "boblee@gmail.com")
+a10 = ct.assign_emails(
+    [{"first_name": "Dana", "last_name": "Fox"}],  # matches neither local-part → backstop decides
+    ["contact@gmail.com", "hello@acme.com"], "acme.com",
+)
+check("backstop prefers same-domain, skips free-mail", a10[0].get("email"), "hello@acme.com")
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

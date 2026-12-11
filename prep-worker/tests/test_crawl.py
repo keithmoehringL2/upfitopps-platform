@@ -105,5 +105,21 @@ check("block cf challenge path", cr.is_block_page(200, "<script src='/cdn-cgi/ch
 check("not block normal 200", cr.is_block_page(200, "<h1>Acme Roofing</h1><p>Call 440-555-1212, 12 Main St</p>"), False)
 check("not block mentions cloudflare in copy", cr.is_block_page(200, "<p>We are protected by Cloudflare for security.</p>"), False)
 
+# --- extract_emails (mailto + text; the tag-stripped text would lose mailto) ---
+check("email from mailto href", cr.extract_emails('<a href="mailto:jane@acme.com">Email us</a>'), ["jane@acme.com"])
+check("email from mailto with query", cr.extract_emails('<a href="mailto:jane@acme.com?subject=Hi">x</a>'), ["jane@acme.com"])
+check("email from plain text", cr.extract_emails("<p>Reach us at info@acme.com today</p>"), ["info@acme.com"])
+check("email lowercased + deduped", cr.extract_emails('<a href="mailto:Jane@Acme.com">a</a> Jane@acme.com'), ["jane@acme.com"])
+check("email drops asset junk", cr.extract_emails('<img src="logo@2x.png"> real@acme.com'), ["real@acme.com"])
+check("email drops placeholder domain", cr.extract_emails("you@example.com or hi@acme.com"), ["hi@acme.com"])
+check("email none", cr.extract_emails("<p>No addresses here</p>"), [])
+# plain-@ pass over VISIBLE text skips script/JSON noise; mailto still from HTML
+check("email text pass skips script noise",
+      cr.extract_emails("<script>var x='junk@vendor.com'</script><p>Real: hi@acme.com</p>", "Real: hi@acme.com"),
+      ["hi@acme.com"])
+check("email mailto kept even if not in text",
+      cr.extract_emails('<a href="mailto:jane@acme.com">Email</a><p>Call us</p>', "Call us"),
+      ["jane@acme.com"])
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

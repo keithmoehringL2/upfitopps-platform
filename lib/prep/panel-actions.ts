@@ -96,15 +96,14 @@ export async function getRunDashboardAction(runId: string): Promise<RunDashboard
   const stateCounts: Record<string, number> = {};
   for (const r of states) stateCounts[r.st] = r.n;
 
-  // Confirmed vs needs-review: exportable (ready) companies with no open review are
-  // confirmed; everything carrying an open review item (held or flagged) needs work.
+  // Confirmed vs needs-review, by REVIEW status (not pipeline_state): any company
+  // carrying an open review item needs work; every other company this run produced
+  // is confirmed. Keyed off reviews so the split stays correct even after a company
+  // has been exported (an exported company can still have an open review item).
+  const total = Object.values(stateCounts).reduce((a, b) => a + b, 0);
   const flagged = await flaggedCompanyIds(runId);
-  const readyRows = await prep
-    .select({ id: prepCompanies.id })
-    .from(prepCompanies)
-    .where(and(eq(prepCompanies.runId, runId), eq(prepCompanies.pipelineState, "ready")));
-  const confirmedCount = readyRows.filter((r) => !flagged.has(r.id)).length;
-  const needsReviewCount = (stateCounts["in_progress"] ?? 0) + readyRows.filter((r) => flagged.has(r.id)).length;
+  const needsReviewCount = flagged.size;
+  const confirmedCount = Math.max(0, total - flagged.size);
 
   const reviews = await prep
     .select({ q: prepReviewItems.queue, n: sql<number>`count(*)::int` })

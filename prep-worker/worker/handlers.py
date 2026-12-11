@@ -586,9 +586,17 @@ _PASS_B_SYSTEM = ("You extract a commercial business's own people from its websi
                   "historical. NEVER include customers, reviewers, or testimonial authors. Answer only with JSON.")
 
 
-def _pass_a_prompt(name: str, text: str) -> str:
+def _pass_a_prompt(name: str, text: str, emails: Optional[list[str]] = None) -> str:
+    email_line = ""
+    if emails:
+        email_line = (
+            "Emails found on the site (from mailto: links and text): " + ", ".join(emails[:30]) + ". "
+            "Assign one to a person only when the local-part or nearby context clearly identifies them; "
+            "a generic inbox (info@, office@, sales@, contact@) belongs to no single person. "
+            "Do not invent emails.\n"
+        )
     return (
-        f"Company: {name}.\nWebsite text (truncated):\n{text[:6000]}\n\n"
+        f"Company: {name}.\n{email_line}Website text (truncated):\n{text[:6000]}\n\n"
         'Return ONLY JSON {"people":[{"first_name":"","last_name":"","title_as_written":"",'
         '"role_category":"owner|executive|fleet_or_operations|purchasing|office|sales|technician|customer_or_reviewer|other",'
         '"current_status":"current|historical|unclear","email":"","phone":"",'
@@ -647,11 +655,14 @@ def extract_contacts(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             pages = conn.execute("SELECT content FROM prep_web_pages WHERE root_domain=%s", (rd,)).fetchall()
             if not pages:
                 continue
-            text = crawl.extract_text(" ".join((p["content"] or "") for p in pages))
+            raw_html = " ".join((p["content"] or "") for p in pages)
+            text = crawl.extract_text(raw_html)
+            # mailto from the HTML + plain-@ from the visible text (skips script/JSON noise)
+            emails = crawl.extract_emails(raw_html, text)
 
             if rd not in domain_people:
                 a = ai.complete(
-                    AiRequest(purpose="contacts_pass_a", prompt=_pass_a_prompt(r["name"] or "", text),
+                    AiRequest(purpose="contacts_pass_a", prompt=_pass_a_prompt(r["name"] or "", text, emails),
                               system=_PASS_A_SYSTEM, max_tokens=1500)
                 )
                 conn.execute(
@@ -675,6 +686,7 @@ def extract_contacts(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                     if people_b:
                         people = people_b
                 people = contacts.drop_reviewer_names(people)  # SH-9: no testimonial/review authors
+                people = contacts.assign_emails(people, emails, rd)  # recover emails; prefer the site's own domain
                 newest = contacts.newest_copyright_year(text)
                 people = contacts.apply_copyright_downgrade(people, newest, run_year)
                 domain_people[rd] = contacts.merge_people(people)
@@ -1141,20 +1153,47 @@ def local_search_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int
     return created
 
 
+def _companies_with_open_reviews(conn: psycopg.Connection, run_id: Any) -> set:
+    """Company ids carrying an open review item this run — resolved both via a
+    review item's company_ids and via its source_record_id → prep_company_links.
+    These are confirmed-but-not-reviewed and must stay out of the export."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT cl.company_id AS cid
+          FROM prep_review_items ri
+          JOIN prep_company_links cl
+            ON cl.source_record_id = (ri.payload->>'source_record_id')::uuid
+         WHERE ri.run_id=%s AND ri.status='open'
+           AND (ri.payload->>'source_record_id') IS NOT NULL
+        UNION
+        SELECT DISTINCT (jsonb_array_elements_text(ri.company_ids))::uuid AS cid
+          FROM prep_review_items ri
+         WHERE ri.run_id=%s AND ri.status='open'
+           AND ri.company_ids IS NOT NULL AND jsonb_typeof(ri.company_ids)='array'
+        """,
+        (run_id, run_id),
+    ).fetchall()
+    return {r["cid"] for r in rows}
+
+
 def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
-    """EX / OF-1: write the run's ready companies + their contacts to a
+    """EX / OF-1: write the run's confirmed companies + their contacts to a
     prep_export_batch as companies.csv / contacts.csv text (dev store; a blob
-    path replaces the inline text later). Held/in-review companies are excluded
-    until resolved. Returns companies exported."""
+    path replaces the inline text later). Held/in-review companies AND any company
+    carrying an open review item (M1 match, M4 identity/blocked, M5 spot-check)
+    are excluded until resolved; those stay 'ready' so they surface as needs-review
+    and can be exported after the operator resolves them. Returns companies exported."""
     payload = job.get("payload") or {}
     run_id = payload.get("run_id") or job.get("run_id")
     run = conn.execute("SELECT distributor_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
     distributor_id = run["distributor_id"] if run else None
 
-    comps = conn.execute(
+    flagged = _companies_with_open_reviews(conn, run_id)
+    all_comps = conn.execute(
         "SELECT * FROM prep_companies WHERE run_id=%s AND pipeline_state IN ('ready','exported') ORDER BY name",
         (run_id,),
     ).fetchall()
+    comps = [c for c in all_comps if c["id"] not in flagged]
     comp_rows: list[dict] = []
     cont_rows: list[dict] = []
     for c in comps:
@@ -1180,15 +1219,21 @@ def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
              json.dumps({"companies_csv": companies_csv, "contacts_csv": contacts_csv,
                          "companies_count": len(comp_rows), "contacts_count": len(cont_rows)})),
         ).fetchone()["id"]
+        exported_ids = []
         for c, crow in zip(comps, comp_rows):
             conn.execute(
                 "INSERT INTO prep_export_rows (batch_id, company_id, row) VALUES (%s,%s,%s)",
                 (batch_id, c["id"], json.dumps(crow)),
             )
-        conn.execute(
-            "UPDATE prep_companies SET pipeline_state='exported' WHERE run_id=%s AND pipeline_state='ready'",
-            (run_id,),
-        )
+            exported_ids.append(c["id"])
+        # Only the confirmed companies we just wrote move to 'exported'; flagged
+        # ones stay 'ready' for review.
+        if exported_ids:
+            conn.execute(
+                "UPDATE prep_companies SET pipeline_state='exported' "
+                "WHERE run_id=%s AND pipeline_state='ready' AND id = ANY(%s)",
+                (run_id, exported_ids),
+            )
 
     log.info("export_run run=%s companies=%s contacts=%s", run_id, len(comp_rows), len(cont_rows))
     return len(comp_rows)

@@ -96,6 +96,41 @@ def extract_title(html: str) -> str:
     return collapse_ws(m.group(1)) if m else ""
 
 
+_MAILTO_RE = re.compile(r"mailto:([^\"'?>\s]+)", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_EMAIL_JUNK_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".css", ".js")
+_EMAIL_JUNK_DOMAINS = {
+    "example.com", "example.org", "domain.com", "email.com", "yourdomain.com",
+    "yourcompany.com", "company.com", "sentry.io", "wixpress.com", "sentry.wixpress.com",
+}
+
+
+def extract_emails(html: str, text: str = "") -> list[str]:
+    """Emails from mailto: links (read from the HTML, since extract_text strips
+    them) plus any address written as visible text. Pass the page's VISIBLE text
+    as `text` so the plain-@ scan skips <script>/<style>/JSON noise; when omitted
+    it falls back to scanning the HTML. Lowercased, de-duplicated (order kept),
+    with placeholder/asset junk dropped."""
+    if not html and not text:
+        return []
+    found = [m.split("?", 1)[0] for m in _MAILTO_RE.findall(html)]
+    found.extend(_EMAIL_RE.findall(text or html))
+    out: list[str] = []
+    seen: set[str] = set()
+    for e in found:
+        e = e.strip().strip(".,;:").lower()
+        if not _EMAIL_RE.fullmatch(e):
+            continue
+        dom = e.split("@", 1)[1]
+        if dom in _EMAIL_JUNK_DOMAINS or dom.endswith(_EMAIL_JUNK_SUFFIXES):
+            continue
+        if e in seen:
+            continue
+        seen.add(e)
+        out.append(e)
+    return out
+
+
 def extract_links(html: str, base_url: str) -> list[tuple[str, str]]:
     """Absolute, same-registered-domain links as (url, link_text). Fragments and
     non-http(s) schemes dropped; de-duplicated, order preserved."""
