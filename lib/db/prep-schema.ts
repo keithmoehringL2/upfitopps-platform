@@ -49,7 +49,8 @@ export const prepRuns = pgTable(
     name: text("name"), // operator-given label, e.g. "PTC customer data" / "PTC Discovery"
     status: prepRunStatusEnum("status").notNull().default("pending"),
     selectedIndustries: jsonb("selected_industries"), // string[]
-    centerLat: doublePrecision("center_lat"), // local search
+    centerCity: text("center_city"), // local search: operator-entered city; worker geocodes it
+    centerLat: doublePrecision("center_lat"), // filled by the worker from center_city (or set directly)
     centerLng: doublePrecision("center_lng"),
     radiusMeters: integer("radius_meters"),
     settingsVersionId: uuid("settings_version_id"),

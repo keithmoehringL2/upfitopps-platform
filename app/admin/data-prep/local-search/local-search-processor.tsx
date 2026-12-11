@@ -28,22 +28,16 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
   const [runName, setRunName] = useState("");
   const [industries, setIndustries] = useState<string[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [lat, setLat] = useState("");
-  const [lng, setLng] = useState("");
-  const [radiusKm, setRadiusKm] = useState("8");
+  const [city, setCity] = useState("");
+  const [radiusMiles, setRadiusMiles] = useState("10");
 
   useEffect(() => {
     listIndustriesAction().then(setIndustries).catch(() => setIndustries([]));
   }, []);
 
   const canStart = useMemo(
-    () =>
-      !!distributorId &&
-      picked.size > 0 &&
-      Number.isFinite(parseFloat(lat)) &&
-      Number.isFinite(parseFloat(lng)) &&
-      parseFloat(radiusKm) > 0,
-    [distributorId, picked, lat, lng, radiusKm],
+    () => !!distributorId && picked.size > 0 && !!city.trim() && parseFloat(radiusMiles) > 0,
+    [distributorId, picked, city, radiusMiles],
   );
 
   function toggle(name: string) {
@@ -63,9 +57,8 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
         distributorId,
         name: runName,
         industries: [...picked],
-        centerLat: parseFloat(lat),
-        centerLng: parseFloat(lng),
-        radiusMeters: Math.round(parseFloat(radiusKm) * 1000),
+        city: city.trim(),
+        radiusMiles: parseFloat(radiusMiles),
       });
       if ("error" in res) return setError(res.error);
       setResult(res.runId);
@@ -153,43 +146,31 @@ export function LocalSearchProcessor({ distributors }: { distributors: Distribut
             </div>
           </Field>
 
-          <Field label="Territory center">
-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-              <input
-                className="input"
-                style={{ maxWidth: 200 }}
-                type="text"
-                inputMode="decimal"
-                placeholder="Latitude (e.g. 41.4993)"
-                value={lat}
-                onChange={(e) => setLat(e.target.value)}
-              />
-              <input
-                className="input"
-                style={{ maxWidth: 200 }}
-                type="text"
-                inputMode="decimal"
-                placeholder="Longitude (e.g. -81.6944)"
-                value={lng}
-                onChange={(e) => setLng(e.target.value)}
-              />
-            </div>
+          <Field label="Territory center (city)">
+            <input
+              className="input"
+              style={{ maxWidth: 320 }}
+              type="text"
+              placeholder="e.g. Cleveland, OH"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+            />
             <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>
-              Right-click a spot in Google Maps to copy its lat/long.
+              A city (and state) — the platform geocodes it and searches outward from its center.
             </span>
           </Field>
 
-          <Field label="Radius (km)">
+          <Field label="Radius (miles)">
             <input
               className="input"
               style={{ maxWidth: 140 }}
               type="text"
               inputMode="decimal"
-              value={radiusKm}
-              onChange={(e) => setRadiusKm(e.target.value)}
+              value={radiusMiles}
+              onChange={(e) => setRadiusMiles(e.target.value)}
             />
             <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>
-              Start small (a few km) to keep Places cost low while you shake things out.
+              Start small (a few miles) to keep Places cost low while you shake things out.
             </span>
           </Field>
 

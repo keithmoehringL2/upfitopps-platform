@@ -100,22 +100,24 @@ export interface LocalSearchRunInput {
   distributorId: string;
   name?: string;
   industries: string[];
-  centerLat: number;
-  centerLng: number;
-  radiusMeters: number;
+  city: string;
+  radiusMiles: number;
 }
+
+const METERS_PER_MILE = 1609.344;
 
 /**
  * Create a local-search run and enqueue the `local_search` job for the worker.
- * The worker (polling prep_jobs) picks it up and runs the full staged pipeline.
+ * The operator gives a city name + radius in miles; the worker geocodes the city
+ * to a center, then runs the full staged pipeline.
  */
 export async function createLocalSearchRunAction(
   input: LocalSearchRunInput,
 ): Promise<{ runId: string } | { error: string }> {
   if (!(await requireL2())) return { error: "not_authorized" };
   if (!input.industries.length) return { error: "no_industries" };
-  if (!Number.isFinite(input.centerLat) || !Number.isFinite(input.centerLng)) return { error: "bad_center" };
-  if (!(input.radiusMeters > 0)) return { error: "bad_radius" };
+  if (!input.city?.trim()) return { error: "no_city" };
+  if (!(input.radiusMiles > 0)) return { error: "bad_radius" };
   const me = await getCurrentUser();
   const prep = getPrepDb();
   const [sv] = await prep
@@ -132,9 +134,8 @@ export async function createLocalSearchRunAction(
       name: input.name?.trim() || null,
       status: "pending",
       selectedIndustries: input.industries,
-      centerLat: input.centerLat,
-      centerLng: input.centerLng,
-      radiusMeters: Math.round(input.radiusMeters),
+      centerCity: input.city.trim(),
+      radiusMeters: Math.round(input.radiusMiles * METERS_PER_MILE),
       settingsVersionId: sv?.id ?? null,
       startedBy: me?.id ?? null,
       startedAt: new Date(),

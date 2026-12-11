@@ -919,18 +919,35 @@ def local_search_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int
     payload = job.get("payload") or {}
     run_id = payload.get("run_id") or job.get("run_id")
     run = conn.execute(
-        "SELECT distributor_id, settings_version_id, selected_industries, center_lat, center_lng, radius_meters "
+        "SELECT distributor_id, settings_version_id, selected_industries, center_city, center_lat, center_lng, radius_meters "
         "FROM prep_runs WHERE id=%s",
         (run_id,),
     ).fetchone()
-    if not run or run["center_lat"] is None or run["radius_meters"] is None:
+    if not run or run["radius_meters"] is None:
         log.warning("local_search_discovery run=%s missing territory", run_id)
         return 0
+    places = get_places()
+    center_lat, center_lng = run["center_lat"], run["center_lng"]
+    # LS-1: geocode the operator's city name to a center when lat/lng weren't set.
+    if center_lat is None or center_lng is None:
+        city = (run["center_city"] or "").strip()
+        if not city:
+            log.warning("local_search_discovery run=%s has no center city or coordinates", run_id)
+            return 0
+        geo = places.search_text(city)
+        if not geo or geo[0].lat is None or geo[0].lng is None:
+            raise ValueError(f"could not geocode territory center {city!r}")
+        center_lat, center_lng = geo[0].lat, geo[0].lng
+        conn.execute(
+            "UPDATE prep_runs SET center_lat=%s, center_lng=%s, updated_at=now() WHERE id=%s",
+            (center_lat, center_lng, run_id),
+        )
+        log.info("local_search_discovery run=%s geocoded %r -> (%.5f, %.5f)", run_id, city, center_lat, center_lng)
     distributor_id = run["distributor_id"]
     sv = run["settings_version_id"]
     industries = list(run["selected_industries"] or [])
     cell_radius = payload.get("cell_radius_m") or LS_CELL_RADIUS_M
-    cells = search.build_area_cells(run["center_lat"], run["center_lng"], run["radius_meters"], cell_radius)
+    cells = search.build_area_cells(center_lat, center_lng, run["radius_meters"], cell_radius)
     by_ind, kw_industry = _load_ls_keywords(conn, sv, industries)
     excluded_types = {
         r["place_type"]
@@ -939,7 +956,6 @@ def local_search_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int
             (sv,),
         ).fetchall()
     } if sv is not None else set()
-    places = get_places()
 
     seen_place_ids: set[str] = set()
     created = 0
