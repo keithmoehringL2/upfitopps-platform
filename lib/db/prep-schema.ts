@@ -71,6 +71,7 @@ export const prepSourceFiles = pgTable(
     distributorId: uuid("distributor_id").notNull(),
     kind: prepSourceFileKindEnum("kind").notNull(),
     storagePath: text("storage_path"),
+    content: text("content"), // dev: raw upload bytes, base64 (VIO xlsx); blob backend later
     filename: text("filename"),
     headers: jsonb("headers"), // ordered column headers as uploaded (string[])
     rowCount: integer("row_count"),
@@ -151,6 +152,10 @@ export const prepSourceRecords = pgTable(
     totalVehicles: integer("total_vehicles"),
     truckCount: integer("truck_count"),
     vanCount: integer("van_count"),
+    fleetText: text("fleet_text"), // VIO fleet description (VP-5)
+    nameTruncated: boolean("name_truncated").notNull().default(false), // VP-6 30-char cutoff
+    entityFlag: text("entity_flag"), // VIO entity check (VP-4/M3): person/holding_company/lessor_or_dealer/null
+    industryStatus: text("industry_status"), // VP-3: '' processed, 'industry not selected' set aside
     sourceProgramId: uuid("source_program_id"),
     sic: text("sic"),
     reviewCount: integer("review_count").notNull().default(0),
@@ -181,6 +186,7 @@ export const prepCompanies = pgTable(
     totalVehicles: integer("total_vehicles"),
     truckCount: integer("truck_count"),
     vanCount: integer("van_count"),
+    fleetText: text("fleet_text"), // VIO fleet description → output fleet_mix (VP-5)
     status: text("status"), // customer / prospect (import status)
     ownerId: uuid("owner_id"),
     sourceProgramId: uuid("source_program_id"),

@@ -16,6 +16,12 @@ import {
 
 interface Distributor { id: string; name: string; }
 
+const ENTITY_LABELS: Record<string, string> = {
+  person: "Individual / person",
+  holding_company: "Holding company",
+  lessor_or_dealer: "Dealer / fleet lessor registered",
+};
+
 const QUEUE_LABELS: Record<string, string> = {
   M1: "Match review", M2: "List confirmations", M3: "VIO entity check",
   M4: "Identity & name", M5: "Contact spot-check", M6: "Preview errors",
@@ -295,6 +301,9 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     let reason = reasons[item.id] || "";
     if (!reason && decision === "skipped") reason = "skipped";
     if (!reason && act === "exclude") reason = "excluded";
+    // M3 bulk "Keep all" / M2 "Acknowledge" are one-click: default a reason so RV-2 is recorded.
+    if (!reason && decision === "resolved" && act === "keep_separate" && item.queue === "M3") reason = "kept";
+    if (!reason && decision === "resolved" && act === "keep_separate" && item.queue === "M2") reason = "reviewed";
     if (decision === "resolved" && act !== "exclude" && !reason) {
       setErrId(item.id);
       return;
@@ -409,9 +418,75 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       {Object.keys(byQueue).sort().map((q) => (
         <section key={q} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <h3 style={{ margin: 0, fontSize: 15 }}>{q} · {QUEUE_LABELS[q]} <span style={{ color: "var(--neutral-600)", fontWeight: 400 }}>({byQueue[q].length})</span></h3>
-          {byQueue[q].map((it) => it.queue === "M5" || it.queue === "M4" ? (
-            <ReviewFormCard key={it.id} item={it} onReload={reloadItems} />
-          ) : (
+          {byQueue[q].map((it) => {
+            const pl = (it.payload ?? {}) as Payload;
+
+            // M3 VIO entity check — grouped, bulk-resolvable (Keep all / Exclude all).
+            if (it.queue === "M3" && pl.kind === "entity_check") {
+              const reason = String((pl as Record<string, unknown>).reason ?? "");
+              const count = Number((pl as Record<string, unknown>).count ?? it.companyIds?.length ?? 0);
+              const label = ENTITY_LABELS[reason] ?? reason;
+              return (
+                <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>{label} — {count} record{count === 1 ? "" : "s"}</div>
+                  <div style={{ fontSize: 13, color: "var(--neutral-700)" }}>
+                    These vehicles are registered to {label.toLowerCase()}. Keep them as normal
+                    records, or exclude them from the manufacturer views. Nothing is removed — excluded
+                    records are held out of the export and flagged, not deleted.
+                  </div>
+                  <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <select
+                      className="input"
+                      value={reasons[it.id] ?? ""}
+                      onChange={(e) => setReasons((p) => ({ ...p, [it.id]: e.target.value }))}
+                      style={{ fontSize: 13 }}
+                    >
+                      <option value="">Reason code (optional)…</option>
+                      {REASON_CODES.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                    <button className="btn btn-primary" onClick={() => resolve(it, "resolved", "keep_separate")} disabled={pending}>Keep all as normal</button>
+                    <button className="btn" onClick={() => resolve(it, "resolved", "exclude")} disabled={pending}>Exclude all</button>
+                    <button className="btn" onClick={() => resolve(it, "skipped")} disabled={pending}>Skip</button>
+                  </div>
+                </div>
+              );
+            }
+
+            // M2 list confirmations — informational (unmapped SICs, unknown abbreviations).
+            if (it.queue === "M2") {
+              const kind = String((pl as Record<string, unknown>).kind ?? "");
+              const words = ((pl as Record<string, unknown>).words as [string, number][] | undefined) ?? [];
+              const sics = ((pl as Record<string, unknown>).items as [string, number][] | undefined) ?? [];
+              const list = kind === "vio_abbreviations" ? words : sics;
+              const title = kind === "vio_abbreviations"
+                ? "Unknown abbreviations — add real ones to the name-words table"
+                : kind === "unmapped_sic"
+                ? "Unmapped SIC codes — add a mapping so these records get an industry"
+                : (QUEUE_LABELS.M2);
+              return (
+                <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>{title}</div>
+                  {list.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                      {list.map(([w, n]) => (
+                        <span key={w} style={{ fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "var(--neutral-100, #f5f5f4)" }}>
+                          {w} <span style={{ color: "var(--neutral-600)" }}>×{n}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                    <button className="btn btn-primary" onClick={() => resolve(it, "resolved", "keep_separate")} disabled={pending}>Acknowledge</button>
+                    <button className="btn" onClick={() => resolve(it, "skipped")} disabled={pending}>Skip</button>
+                  </div>
+                </div>
+              );
+            }
+
+            if (it.queue === "M5" || it.queue === "M4") {
+              return <ReviewFormCard key={it.id} item={it} onReload={reloadItems} />;
+            }
+            return (
             <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
               <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{itemTitle(it)}</div>
@@ -530,7 +605,8 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </section>
       ))}
     </div>

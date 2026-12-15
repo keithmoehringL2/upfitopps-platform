@@ -484,8 +484,13 @@ export async function resolveReviewItemAction(
   });
 
   if (action === "exclude" && companyIds.length) {
+    // M3 entity-check exclude also blocks the records from manufacturer views.
     await prep.update(prepCompanies)
-      .set({ pipelineState: "held", holdReason: reasonCode || "excluded" })
+      .set({
+        pipelineState: "held",
+        holdReason: reasonCode || "excluded",
+        ...(item.queue === "M3" ? { excludedFromCohort: true } : {}),
+      })
       .where(inArray(prepCompanies.id, companyIds));
   } else if (decision === "resolved" && companyIds.length) {
     // match / keep_separate: clear the match-review hold so the records can export

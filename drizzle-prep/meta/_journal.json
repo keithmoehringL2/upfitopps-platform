@@ -64,6 +64,13 @@
       "when": 1797017304193,
       "tag": "0008_colorful_outlaw_kid",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797363527379,
+      "tag": "0009_light_proteus",
+      "breakpoints": true
     }
   ]
 }

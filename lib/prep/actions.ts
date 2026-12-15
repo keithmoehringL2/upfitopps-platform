@@ -152,6 +152,61 @@ export async function createLocalSearchRunAction(
   return { runId: run.id };
 }
 
+export type VioRunInput = {
+  distributorId: string;
+  name?: string;
+  industries: string[]; // selected industries (checkbox list); [] = include all
+  filename: string;
+  contentBase64: string; // raw .xlsx bytes, base64 (worker rolls it up)
+};
+
+export async function createVioRunAction(
+  input: VioRunInput,
+): Promise<{ runId: string } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  if (!input.distributorId) return { error: "no_distributor" };
+  if (!input.filename?.toLowerCase().endsWith(".xlsx")) return { error: "not_xlsx" };
+  if (!input.contentBase64) return { error: "no_file" };
+  const me = await getCurrentUser();
+  const prep = getPrepDb();
+  const [sv] = await prep
+    .select({ id: prepSettingsVersions.id })
+    .from(prepSettingsVersions)
+    .orderBy(desc(prepSettingsVersions.version))
+    .limit(1);
+
+  const [run] = await prep
+    .insert(prepRuns)
+    .values({
+      distributorId: input.distributorId,
+      tool: "vio",
+      name: input.name?.trim() || null,
+      status: "pending",
+      selectedIndustries: input.industries,
+      settingsVersionId: sv?.id ?? null,
+      startedBy: me?.id ?? null,
+      startedAt: new Date(),
+    })
+    .returning({ id: prepRuns.id });
+
+  await prep.insert(prepSourceFiles).values({
+    runId: run.id,
+    distributorId: input.distributorId,
+    kind: "vio",
+    content: input.contentBase64,
+    filename: input.filename,
+  });
+
+  await prep.insert(prepJobs).values({
+    runId: run.id,
+    stage: "vio",
+    status: "pending",
+    payload: { run_id: run.id },
+  });
+
+  return { runId: run.id };
+}
+
 export interface UploadResult {
   sourceFileId: string;
   headers: string[];

@@ -21,7 +21,7 @@ import re
 from collections import Counter
 from typing import Iterable, Iterator, Optional
 
-from . import cleanup
+from . import cleanup, namecheck
 
 # trimmed+upper tab name -> vehicle tab marker
 VIO_TABS = {"PICKUPS VIO": "pickup", "VAN VIO": "van"}
@@ -150,6 +150,207 @@ def roll_up(rows: Iterable[dict]) -> list[dict]:
     return companies
 
 
+# ---------- entity check (VP-4 / M3) ----------
+# Review-only. A flagged record is NEVER removed — it goes to the M3 queue for a
+# human to keep or exclude. Lessor/dealer flags are suppressed when the run
+# includes a dealer/leasing industry (see ENTITY_EXEMPTION_INDUSTRIES).
+
+ENTITY_EXEMPTION_INDUSTRIES = {"Auto Dealers", "Vehicle Leasing & Rental"}
+
+_BUSINESS_SUFFIXES = {"LLC", "L.L.C.", "INC", "INC.", "CORP", "CORP.", "CO", "CO.",
+                      "LTD", "LTD.", "LP", "L.P.", "LLP", "PLLC", "PC", "PA"}
+_HOLDING_KW = {"HOLDING", "HOLDINGS"}
+_HOLDING_PHRASES = ("FAMILY TRUST", "LIVING TRUST", "REVOCABLE TRUST", "FAMILY LP")
+# fleet lessors / finance arms, usually in SECONDARY_NAME
+_LESSOR_KW = ("ENTERPRISE", "FORD MOTOR CREDIT", "GM FINANCIAL", "ALLY", "WHEELS INC",
+              "PENSKE", "RYDER", "DONLEN", "LEASEPLAN", "ELEMENT FLEET", "MERCHANTS FLEET",
+              "FLEET MANAGEMENT", "LEASING", "LEASE", "RENT A CAR", "RENTAL")
+# dealership-style registrant names
+_DEALER_KW = ("MOTORS", "AUTO SALES", "AUTO GROUP", "AUTOPLEX", "AUTO MALL",
+              "DEALERSHIP", "CHEVROLET", "CDJR", "FORD LINCOLN", "AUTONATION")
+
+_ALNUM = re.compile(r"[^A-Z0-9 ]")
+
+
+def _norm_cmp(s: object) -> str:
+    return _ALNUM.sub("", _text(s).upper()).strip()
+
+
+def looks_like_person(reg_name: object, first: object, last: object) -> bool:
+    """The registrant is an individual: the name is (first last) / (last first)
+    with no business suffix. Uses the VIO contact fields for precision."""
+    first_n, last_n = _norm_cmp(first), _norm_cmp(last)
+    if not (first_n and last_n):
+        return False
+    tokens = _norm_cmp(reg_name).split()
+    if not (2 <= len(tokens) <= 3):
+        return False
+    # every token must be the first name, the last name, or a middle initial —
+    # so "Allan Edwards Builder" (a trade word) is NOT a person.
+    allowed = {first_n, last_n}
+    if any(t not in allowed and len(t) != 1 for t in tokens):
+        return False
+    return first_n in tokens and last_n in tokens
+
+
+def looks_like_holding(reg_name: object) -> bool:
+    up = _text(reg_name).upper()
+    toks = set(_norm_cmp(reg_name).split())
+    return bool(toks & _HOLDING_KW) or any(p in up for p in _HOLDING_PHRASES)
+
+
+def looks_like_lessor_or_dealer(reg_name: object, secondary_name: object, carrier_type: object) -> bool:
+    if _text(carrier_type).upper() == "DEALER":
+        return True
+    name_up = _text(reg_name).upper()
+    sec_up = _text(secondary_name).upper()
+    if any(k in sec_up for k in _LESSOR_KW) or any(k in name_up for k in _LESSOR_KW):
+        return True
+    return any(k in name_up for k in _DEALER_KW)
+
+
+def classify_entity(company: dict, exemption_active: bool) -> Optional[str]:
+    """Return the M3 entity-check reason, or None to keep as a normal record.
+    exemption_active = the run includes a dealer/leasing industry (VP-4), which
+    suppresses the lessor/dealer flag (but never the person/holding flags)."""
+    if looks_like_person(company.get("reg_name"), company.get("first_name"), company.get("last_name")):
+        return "person"
+    if looks_like_holding(company.get("reg_name")):
+        return "holding_company"
+    if not exemption_active and looks_like_lessor_or_dealer(
+        company.get("reg_name"), company.get("secondary_name"), company.get("reg_carrier_type")
+    ):
+        return "lessor_or_dealer"
+    return None
+
+
+def apply_entity_check(companies: list[dict], selected: Optional[set[str]]) -> list[dict]:
+    """Annotate each company with entity_flag (None = normal). Review-only: a
+    non-None flag means the record goes to M3, held until a human resolves it."""
+    exemption_active = bool(selected) and bool(set(selected) & ENTITY_EXEMPTION_INDUSTRIES)
+    for c in companies:
+        c["entity_flag"] = classify_entity(c, exemption_active)
+    return companies
+
+
+# ---------- VIO names (VP-6) ----------
+# VIO registration names have two problems: abbreviations ("ELGE PLMG HTG") and a
+# hard 30-char cutoff. We expand known abbreviations (from the seeded name-words
+# table) for search/matching only, and treat the last word of a truncated name as
+# a fragment — never expanded, matched only as the START of a word.
+
+_LEGAL = cleanup._LEGAL_SUFFIXES
+_VOWELS = set("aeiou")
+_NAME_SPLIT = re.compile(r"[^a-z0-9]+")
+
+
+def _name_words(reg_name: object) -> list[str]:
+    return [t for t in _NAME_SPLIT.split(_text(reg_name).lower()) if t]
+
+
+def _expanded_body(reg_name: object, abbrev: dict, truncated: bool) -> list[str]:
+    """Expanded words with the legal suffix dropped and, when truncated, the final
+    fragment word removed (it is never expanded or used as a whole word)."""
+    raw = _name_words(reg_name)
+    body = raw[:-1] if truncated else raw
+    return [abbrev.get(w, w) for w in body if w not in _LEGAL]
+
+
+def _fragment(reg_name: object, truncated: bool) -> str:
+    if not truncated:
+        return ""
+    raw = _name_words(reg_name)
+    return raw[-1] if raw else ""
+
+
+def expand_vio_name(reg_name: object, abbrev: dict, truncated: bool = False) -> list[str]:
+    """Standard words for matching: body expanded, fragment (if any) kept as-is."""
+    body = _expanded_body(reg_name, abbrev, truncated)
+    frag = _fragment(reg_name, truncated)
+    return body + [frag] if frag else body
+
+
+def fallback_display_name(reg_name: object, abbrev: dict, truncated: bool = False) -> str:
+    """VP-6 fallback when no website/Google name: known abbreviations expanded,
+    title-cased, legal suffix removed; a cut-off fragment is kept as is."""
+    body = _expanded_body(reg_name, abbrev, truncated)
+    display = cleanup.normalize_name(" ".join(body)) if body else ""
+    frag = _fragment(reg_name, truncated)
+    if frag:
+        display = f"{display} {frag.capitalize()}".strip()
+    return display
+
+
+def vio_search_terms(
+    reg_name: object, city: object, street: object, abbrev: dict, truncated: bool = False
+) -> list[str]:
+    """Google lookup text (SH-8/VP-6): expanded-name + city, then + street. A
+    flagged fragment is left out of the search text."""
+    name = " ".join(_expanded_body(reg_name, abbrev, truncated)).strip()
+    city_s, street_s = _text(city).strip(), _text(street).strip()
+    terms: list[str] = []
+    if name and city_s:
+        terms.append(f"{name} {city_s}")
+    if name and street_s:
+        terms.append(f"{name} {street_s}")
+    if not terms and name:
+        terms.append(name)
+    return terms
+
+
+def score_vio_name(
+    vio_name: object, site_name: object, abbrev: dict, generic: set, truncated: bool = False
+) -> tuple[float, bool]:
+    """Name-match score for a VIO name vs a candidate site name. When truncated,
+    the whole name is matched as the START of the other name (missing trailing
+    words don't count against it) and the fragment matches as a word prefix."""
+    if not truncated:
+        return namecheck.score_names(_text(vio_name), _text(site_name), abbrev, generic)
+    raw = _name_words(vio_name)
+    if not raw:
+        return 0.0, False
+    frag = raw[-1]
+    body_str = " ".join(abbrev.get(w, w) for w in raw[:-1] if w not in _LEGAL)
+    body_distinct, body_all = namecheck.normalize(body_str, abbrev, generic)
+    _, site_all = namecheck.normalize(_text(site_name), abbrev, generic)
+    if not site_all:
+        return 0.0, False
+    body_ok = body_all <= site_all
+    frag_ok = any(t.startswith(frag) for t in site_all) if frag else True
+    if body_ok and frag_ok:
+        distinctive = bool(body_distinct & site_all) or bool(body_distinct) or not body_all
+        return 0.9, distinctive
+    # not a clean start-of-name match — score the expanded fallback normally
+    return namecheck.score_names(f"{body_str} {frag}".strip(), _text(site_name), abbrev, generic)
+
+
+def _looks_like_abbrev(word: str) -> bool:
+    """Vowel-free consonant clusters (PLMG, HTG, DMH, MGMT) read as abbreviations;
+    real words almost always carry an a/e/i/o, so requiring zero keeps the list
+    clean (precision over recall — L2 adds the rest as they surface)."""
+    w = word.lower()
+    if not (3 <= len(w) <= 6) or not w.isalpha():
+        return False
+    return not any(c in _VOWELS for c in w)
+
+
+def find_unknown_abbreviations(names: Iterable[object], abbrev: dict) -> list[tuple[str, int]]:
+    """Abbreviation-like words not in the table, by frequency — the per-run list
+    L2 reviews to extend the table (M2). AI may suggest; nothing added unconfirmed.
+    The cut-off fragment of a truncated name is skipped (it's not an abbreviation)."""
+    counts: Counter = Counter()
+    for nm in names:
+        words = _name_words(nm)
+        if is_truncated(nm) and words:
+            words = words[:-1]
+        for w in words:
+            if w in abbrev or w in _LEGAL:
+                continue
+            if _looks_like_abbrev(w):
+                counts[w] += 1
+    return counts.most_common()
+
+
 # ---------- industry selection (VP-3) ----------
 
 def apply_industry_selection(
@@ -191,13 +392,14 @@ def unmapped_sic_summary(companies: list[dict]) -> list[dict]:
 
 # ---------- file reading (openpyxl) ----------
 
-def read_vio_rows(path: str) -> Iterator[dict]:
+def read_vio_rows(source: object) -> Iterator[dict]:
     """Yield row dicts from the two full-detail VIO tabs, keyed by header name,
     each tagged with "_vtab" ('pickup'/'van'). Reads by header name because the
-    tabs' column layouts differ. openpyxl read-only to stream large sheets."""
+    tabs' column layouts differ. openpyxl read-only to stream large sheets.
+    `source` is a file path or a file-like object (e.g. BytesIO of stored bytes)."""
     import openpyxl  # lazy: only the VIO processor needs it
 
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    wb = openpyxl.load_workbook(source, read_only=True, data_only=True)
     try:
         for ws in wb.worksheets:
             vtab = VIO_TABS.get((ws.title or "").strip().upper())

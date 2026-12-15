@@ -88,5 +88,91 @@ summary = vio.unmapped_sic_summary(comps)
 check("unmapped summary one row", len(summary), 1)
 check("unmapped summary desc", summary[0]["sic4_desc"], "MEDICAL EQUIPMENT RENTAL & LEASING")
 
+# ---- entity check (VP-4 / M3) ----
+check("person: reg name = first last",
+      vio.looks_like_person("DANNY ZALEWSKI", "DANNY", "ZALEWSKI"), True)
+check("person: last first order",
+      vio.looks_like_person("ZALEWSKI DANNY", "DANNY", "ZALEWSKI"), True)
+check("person: with middle initial",
+      vio.looks_like_person("DANNY J ZALEWSKI", "DANNY", "ZALEWSKI"), True)
+check("person: business suffix not a person",
+      vio.looks_like_person("ZALEWSKI PLUMBING LLC", "DANNY", "ZALEWSKI"), False)
+check("person: no contact fields",
+      vio.looks_like_person("SOME SHOP", "", ""), False)
+check("holding: holdings", vio.looks_like_holding("SMITH HOLDINGS"), True)
+check("holding: family trust", vio.looks_like_holding("THE SMITH FAMILY TRUST"), True)
+check("holding: normal business no", vio.looks_like_holding("ACME PLUMBING"), False)
+check("lessor: carrier DEALER",
+      vio.looks_like_lessor_or_dealer("1 10 MOTORS", "", "DEALER"), True)
+check("lessor: enterprise in secondary",
+      vio.looks_like_lessor_or_dealer("ACME LLC", "ENTERPRISE FLEET MANAGEMENT", "PRIVATE"), True)
+check("lessor: normal private no",
+      vio.looks_like_lessor_or_dealer("ACME PLUMBING", "NAME NOT AVAILABLE", "PRIVATE"), False)
+
+# classify_entity + exemption
+# reg_name IS the person's name AND carrier is DEALER -> person wins over dealer
+person_at_dealer = {"reg_name": "DANNY ZALEWSKI", "first_name": "DANNY", "last_name": "ZALEWSKI",
+                    "secondary_name": "", "reg_carrier_type": "DEALER"}
+check("classify: person takes priority", vio.classify_entity(person_at_dealer, False), "person")
+# a dealership name with a contact person is NOT a person registration -> dealer
+dealer_with_contact = {"reg_name": "1 10 MOTORS", "first_name": "DANNY", "last_name": "ZALEWSKI",
+                       "secondary_name": "", "reg_carrier_type": "DEALER"}
+check("classify: dealer w/ contact is dealer not person",
+      vio.classify_entity(dealer_with_contact, False), "lessor_or_dealer")
+pure_dealer = {"reg_name": "1 10 MOTORS", "first_name": "", "last_name": "",
+               "secondary_name": "", "reg_carrier_type": "DEALER"}
+check("classify: dealer flagged when not exempt", vio.classify_entity(pure_dealer, False), "lessor_or_dealer")
+check("classify: dealer kept when exempt", vio.classify_entity(pure_dealer, True), None)
+normal = {"reg_name": "ACME PLUMBING LLC", "first_name": "", "last_name": "",
+          "secondary_name": "NAME NOT AVAILABLE", "reg_carrier_type": "PRIVATE"}
+check("classify: normal business not flagged", vio.classify_entity(normal, False), None)
+
+# apply_entity_check exemption is driven by selected industries
+ents = [dict(pure_dealer)]
+vio.apply_entity_check(ents, {"Plumbing"})
+check("apply: dealer flagged (plumbing-only run)", ents[0]["entity_flag"], "lessor_or_dealer")
+ents = [dict(pure_dealer)]
+vio.apply_entity_check(ents, {"Plumbing", "Auto Dealers"})
+check("apply: dealer kept (auto dealers selected)", ents[0]["entity_flag"], None)
+
+# ---- VIO names (VP-6) ----
+ABBR = {"plmg": "plumbing", "elec": "electric", "htg": "heating", "elge": "electric"}
+GEN = {"company", "services", "inc"}
+
+check("expand: abbrevs expanded",
+      vio.expand_vio_name("ELGE PLMG HTG", ABBR), ["electric", "plumbing", "heating"])
+check("expand: legal suffix dropped",
+      vio.expand_vio_name("ACME PLMG LLC", ABBR), ["acme", "plumbing"])
+check("expand: truncated keeps fragment as-is",
+      vio.expand_vio_name("CARLYSLE ENGINEERI", ABBR, truncated=True), ["carlysle", "engineeri"])
+
+check("fallback: expanded + title-cased",
+      vio.fallback_display_name("ELGE PLMG HTG", ABBR), "Electric Plumbing Heating")
+check("fallback: fragment kept as-is (title)",
+      vio.fallback_display_name("CARLYSLE ENGINEERI", ABBR, truncated=True), "Carlysle Engineeri")
+
+check("search: name + city then name + street (expanded)",
+      vio.vio_search_terms("ACME PLMG", "Houston", "123 Main St", ABBR),
+      ["acme plumbing Houston", "acme plumbing 123 Main St"])
+check("search: fragment left OUT of search text",
+      vio.vio_search_terms("CARLYSLE ENGINEERI", "Houston", "", ABBR, truncated=True),
+      ["carlysle Houston"])
+
+# truncated matching: whole name matches as the start of the site name
+s, _ = vio.score_vio_name("CARLYSLE ENGINEERI", "Carlysle Engineering", ABBR, GEN, truncated=True)
+check("score: truncated start-of-name match", s >= 0.9, True)
+s2, _ = vio.score_vio_name("ACME PLMG CONS", "Acme Plumbing Construction", ABBR, GEN, truncated=True)
+check("score: truncated body+fragment match", s2 >= 0.9, True)
+s3, _ = vio.score_vio_name("ACME PLMG", "Beta Roofing", ABBR, GEN, truncated=True)
+check("score: truncated no match is low", s3 < 0.6, True)
+# non-truncated delegates to namecheck (abbrev-aware): ELEC == Electric
+s4, _ = vio.score_vio_name("ACME ELEC", "Acme Electric", ABBR, GEN)
+check("score: non-truncated abbrev match", s4 >= 0.9, True)
+
+ua = dict(vio.find_unknown_abbreviations(["ELGE PLMG HTG", "DMH ELEC", "ACME PLMG"], ABBR))
+check("unknown-abbrev: flags DMH (not in table)", ua.get("dmh"), 1)
+check("unknown-abbrev: skips known PLMG", "plmg" in ua, False)
+check("unknown-abbrev: skips normal word ACME", "acme" in ua, False)
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

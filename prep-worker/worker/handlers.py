@@ -8,12 +8,13 @@ import hashlib
 import json
 import logging
 import re
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, contacts, crawl, export, matching, namecheck, priority, search, sitecontact
+from . import cleanup, contacts, crawl, export, matching, namecheck, priority, search, sitecontact, vio
 from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
 from .adapters.ai import STRONG_AI_MODEL
 from .adapters.base import AddressQuery, AiRequest
@@ -717,7 +718,7 @@ def extract_contacts(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
 _COMPANY_FIELDS = ("name", "street", "unit", "city", "state", "zip5", "phone", "website",
                    "root_domain", "place_id", "lat", "lng", "industry", "status", "owner_id",
-                   "source_program_id", "total_vehicles", "truck_count", "van_count")
+                   "source_program_id", "total_vehicles", "truck_count", "van_count", "fleet_text")
 
 
 def _load_shared_identifiers(conn: psycopg.Connection, distributor_id: Any) -> tuple[set, set]:
@@ -921,7 +922,12 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         )
         conn.execute("DELETE FROM prep_companies WHERE run_id=%s", (run_id,))
         conn.execute("DELETE FROM prep_review_items WHERE run_id=%s AND queue='M1'", (run_id,))
+        conn.execute(
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue='M3' AND payload->>'kind'='entity_check'",
+            (run_id,),
+        )
 
+        entity_groups: dict[str, list[str]] = {}
         for cluster in clusters:
             members = [recs[i] for i in cluster]
             primary = _pick_primary(members)
@@ -950,21 +956,29 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             )
 
             in_review = any(i in review_idx for i in cluster)
+            # VIO entity check (VP-4/M3): hold a company whose record is flagged a
+            # person/holding/lessor/dealer for review — never removed automatically.
+            entity = next((m["_row"]["entity_flag"] for m in members if m["_row"].get("entity_flag")), None)
+            held = in_review or bool(entity)
+            hold_reason = "match_review" if in_review else ("entity_check" if entity else None)
+            pipeline_state = "in_progress" if held else "ready"
             company_id = conn.execute(
                 "INSERT INTO prep_companies (run_id, distributor_id, name, address, city, state, zip5, phone, "
                 "website, root_domain, place_id, lat, lng, industry, total_vehicles, truck_count, van_count, "
-                "status, owner_id, source_program_id, identity_status, priority_score, priority_signals, "
+                "fleet_text, status, owner_id, source_program_id, identity_status, priority_score, priority_signals, "
                 "priority_explanation, pipeline_state, hold_reason, settings_version_id) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
                 (
                     run_id, distributor_id, vals["name"], vals["street"], vals["city"], vals["state"], vals["zip5"],
                     vals["phone"], vals["website"], vals["root_domain"], vals["place_id"], vals["lat"], vals["lng"],
                     vals["industry"], vals["total_vehicles"], vals["truck_count"], vals["van_count"],
-                    vals["status"], vals["owner_id"], vals["source_program_id"], identity_status, pscore,
+                    vals["fleet_text"], vals["status"], vals["owner_id"], vals["source_program_id"], identity_status, pscore,
                     json.dumps(psignals), pexpl,
-                    "in_progress" if in_review else "ready", "match_review" if in_review else None, sv,
+                    pipeline_state, hold_reason, sv,
                 ),
             ).fetchone()["id"]
+            if entity:
+                entity_groups.setdefault(entity, []).append(str(company_id))
 
             for ci in cluster:
                 conn.execute(
@@ -994,7 +1008,18 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 ),
             )
 
-    log.info("assemble_companies run=%s companies=%s review_pairs=%s", run_id, made, len(review_pairs))
+        # grouped VIO entity-check items (VP-4/M3): one per reason, company_ids set
+        # so the review can bulk Keep all / Exclude all. Review-only — held, not removed.
+        for reason, cids in entity_groups.items():
+            conn.execute(
+                "INSERT INTO prep_review_items (run_id, distributor_id, queue, company_ids, payload) "
+                "VALUES (%s,%s,'M3',%s,%s)",
+                (run_id, distributor_id, json.dumps(cids),
+                 json.dumps({"kind": "entity_check", "reason": reason, "count": len(cids)})),
+            )
+
+    log.info("assemble_companies run=%s companies=%s review_pairs=%s entity=%s",
+             run_id, made, len(review_pairs), {k: len(v) for k, v in entity_groups.items()})
     return made
 
 
@@ -1267,4 +1292,139 @@ def local_search(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         ("review" if open_reviews else "complete", run_id),
     )
     log.info("local_search run=%s exported=%s open_reviews=%s", run_id, exported, open_reviews)
+    return exported
+
+
+# ---------------------------------------------------------------------------
+# VIO processor (Phase 2): ingest + orchestrator
+# ---------------------------------------------------------------------------
+
+def _vio_m2_item(conn: psycopg.Connection, run_id: Any, distributor_id: Any, kind: str, payload: dict) -> None:
+    conn.execute(
+        "INSERT INTO prep_review_items (run_id, distributor_id, queue, company_ids, payload, status) "
+        "VALUES (%s,%s,'M2',%s,%s,'open')",
+        (run_id, distributor_id, json.dumps([]), json.dumps({"kind": kind, **payload})),
+    )
+
+
+@register("vio_ingest")
+def vio_ingest(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """VP-2/3/4/6: roll the run's VIO workbook into one source record per
+    company+address, apply industry selection (VP-3), the entity check (VP-4) and
+    VIO name handling (VP-6). Opens grouped M3 entity-check items and M2 items for
+    unmapped SICs + unknown abbreviations. Records whose industry isn't selected are
+    set aside (counted, not stored). Idempotent per run."""
+    import base64
+    import io
+
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute(
+        "SELECT distributor_id, settings_version_id, selected_industries FROM prep_runs WHERE id=%s", (run_id,)
+    ).fetchone()
+    if not run:
+        raise RuntimeError(f"vio_ingest: run {run_id} not found")
+    distributor_id = run["distributor_id"]
+    sv = run["settings_version_id"]
+    selected = set(run["selected_industries"] or []) or None
+    _free, industries, sic_map = _load_reference(conn, sv)
+    abbrev = _load_abbrev(conn, sv)
+
+    f = conn.execute(
+        "SELECT content FROM prep_source_files WHERE run_id=%s AND kind='vio' "
+        "ORDER BY created_at DESC LIMIT 1",
+        (run_id,),
+    ).fetchone()
+    if not f or not f["content"]:
+        raise RuntimeError(f"vio_ingest: no VIO workbook stored for run {run_id}")
+    data = base64.b64decode(f["content"])
+
+    companies = vio.roll_up(vio.read_vio_rows(io.BytesIO(data)))
+    vio.apply_industry_selection(companies, selected, industries, sic_map)
+    vio.apply_entity_check(companies, selected)
+
+    set_aside = 0
+    inserted = 0
+    flags: dict[str, list[str]] = {"person": [], "holding_company": [], "lessor_or_dealer": []}
+    unmapped: Counter = Counter()
+
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM prep_contacts WHERE source_record_id IN "
+            "(SELECT id FROM prep_source_records WHERE run_id=%s)",
+            (run_id,),
+        )
+        conn.execute("DELETE FROM prep_source_records WHERE run_id=%s", (run_id,))
+        conn.execute(
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue IN ('M2','M3')", (run_id,)
+        )
+
+        for c in companies:
+            status = c["industry_status"]
+            if status == "industry not selected":
+                set_aside += 1
+                continue
+            if status == "unmapped":
+                unmapped[c.get("sic4_desc") or "(blank)"] += 1
+            trunc = bool(c["name_truncated"])
+            display = vio.fallback_display_name(c["reg_name"], abbrev, truncated=trunc) or c["reg_name"]
+            rid = conn.execute(
+                "INSERT INTO prep_source_records (run_id, distributor_id, label, name, street, city, state, zip5, "
+                "phone, industry, status, total_vehicles, truck_count, van_count, fleet_text, name_truncated, "
+                "entity_flag, industry_status, sic) "
+                "VALUES (%s,%s,'vio',%s,%s,%s,%s,%s,%s,%s,'prospect',%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                (run_id, distributor_id, display, c["street"], c["city"], c["state"], c["zip5"], c["phone"],
+                 c["industry"], c["total_vehicles"], c["truck_count"], c["van_count"], c["fleet"],
+                 trunc, c["entity_flag"], status, c.get("sic4_desc")),
+            ).fetchone()["id"]
+            inserted += 1
+            if c.get("first_name") or c.get("last_name"):
+                conn.execute(
+                    "INSERT INTO prep_contacts (source_record_id, first_name, last_name, title, source, "
+                    "is_suggested_decision_maker) VALUES (%s,%s,%s,%s,'source',false)",
+                    (rid, c.get("first_name"), c.get("last_name"), c.get("title")),
+                )
+            if c["entity_flag"]:
+                flags[c["entity_flag"]].append(str(rid))
+
+        # entity_flag is stored on each record; assemble_companies groups the flagged
+        # companies into the M3 review items (it needs the assembled company ids).
+        if unmapped:
+            _vio_m2_item(conn, run_id, distributor_id, "unmapped_sic",
+                         {"items": unmapped.most_common(100), "count": len(unmapped)})
+        unknown = vio.find_unknown_abbreviations([c["reg_name"] for c in companies], abbrev)
+        if unknown:
+            _vio_m2_item(conn, run_id, distributor_id, "vio_abbreviations",
+                         {"words": unknown[:100], "count": len(unknown)})
+
+    log.info("vio_ingest run=%s inserted=%s set_aside=%s flagged=%s unmapped_sic=%s",
+             run_id, inserted, set_aside, {k: len(v) for k, v in flags.items()}, len(unmapped))
+    return inserted
+
+
+_VIO_STAGES = (vio_ingest, clean_up, places_lookup, website_discovery, website_crawl,
+               name_check, site_contact, extract_contacts, address_check, assemble_companies)
+
+
+@register("vio")
+def vio_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """Run the whole VIO processor for a run, then export. Mirrors local_search
+    but starts from the workbook roll-up (vio_ingest) and adds places_lookup, since
+    VIO records have no Place ID. Sets the run status review/complete."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    conn.execute(
+        "UPDATE prep_runs SET status='running', started_at=COALESCE(started_at, now()) WHERE id=%s", (run_id,)
+    )
+    for stage in _VIO_STAGES:
+        stage(conn, job)
+    exported = export_run(conn, job)
+    open_reviews = conn.execute(
+        "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open'", (run_id,)
+    ).fetchone()["n"]
+    conn.execute(
+        "UPDATE prep_runs SET status=%s, finished_at=now() WHERE id=%s",
+        ("review" if open_reviews else "complete", run_id),
+    )
+    log.info("vio run=%s exported=%s open_reviews=%s", run_id, exported, open_reviews)
     return exported
