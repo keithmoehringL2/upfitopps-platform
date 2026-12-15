@@ -1,0 +1,100 @@
+// OF-1 export columns (mirrors prep-worker/worker/export.py and
+// prep-worker/schema/*.schema.json). Shared by the export + audit surfaces so the
+// operator-driven export matches the worker's. Keep in step with the schema files.
+
+export const COMPANY_COLUMNS = [
+  "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip",
+  "phone", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
+  "priority_score", "priority_note", "owner_email", "program_code", "touch_interval_days",
+  "place_id", "latitude", "longitude", "source", "website_status", "identity_status",
+  "excluded_from_cohort", "source_program_id", "collected_at", "priority_signals",
+] as const;
+
+export const CONTACT_COLUMNS = [
+  "company_ref", "company_id", "first_name", "last_name", "title", "email", "phone",
+  "role_category", "current_status", "is_suggested_decision_maker", "source", "evidence_url",
+] as const;
+
+export type CsvRow = Record<string, string>;
+
+function s(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  return String(v);
+}
+
+function dateOnly(v: unknown): string {
+  if (!v) return "";
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const str = String(v);
+  return str.length >= 10 ? str.slice(0, 10) : str;
+}
+
+/** A prep company row (snake-ish keys from the DB select) → OF-1 companies row. */
+export function companyToRow(
+  c: Record<string, unknown>,
+  opts: { source?: string; ownerEmail?: string; websiteStatus?: string } = {},
+): CsvRow {
+  const signals = c.prioritySignals ?? c.priority_signals;
+  return {
+    company_ref: s(c.id),
+    company_id: s(c.companyIdIn ?? c.company_id_in),
+    company_name: s(c.name),
+    status: s(c.status ?? "prospect"),
+    address: s(c.address),
+    city: s(c.city),
+    state: s(c.state),
+    zip: s(c.zip5),
+    phone: s(c.phone),
+    website: s(c.website),
+    industry: s(c.industry),
+    total_vehicles: s(c.totalVehicles ?? c.total_vehicles),
+    truck_count: s(c.truckCount ?? c.truck_count),
+    van_count: s(c.vanCount ?? c.van_count),
+    fleet_mix: "",
+    priority_score: s(c.priorityScore ?? c.priority_score),
+    priority_note: s(c.priorityExplanation ?? c.priority_explanation),
+    owner_email: s(opts.ownerEmail ?? ""),
+    program_code: "",
+    touch_interval_days: "",
+    place_id: s(c.placeId ?? c.place_id),
+    latitude: s(c.lat),
+    longitude: s(c.lng),
+    source: opts.source ?? "local_search",
+    website_status: s(opts.websiteStatus ?? ""),
+    identity_status: s(c.identityStatus ?? c.identity_status),
+    excluded_from_cohort: s(Boolean(c.excludedFromCohort ?? c.excluded_from_cohort)),
+    source_program_id: s(c.sourceProgramId ?? c.source_program_id),
+    collected_at: dateOnly(c.createdAt ?? c.created_at),
+    priority_signals: signals != null ? JSON.stringify(signals) : "",
+  };
+}
+
+/** A prep contact row → OF-1 contacts row, linked to its company by company_ref. */
+export function contactToRow(k: Record<string, unknown>, companyRef: string): CsvRow {
+  return {
+    company_ref: s(companyRef),
+    company_id: "",
+    first_name: s(k.firstName ?? k.first_name),
+    last_name: s(k.lastName ?? k.last_name),
+    title: s(k.title),
+    email: s(k.email),
+    phone: s(k.phone),
+    role_category: s(k.roleCategory ?? k.role_category),
+    current_status: s(k.currentStatus ?? k.current_status),
+    is_suggested_decision_maker: s(Boolean(k.isSuggestedDecisionMaker ?? k.is_suggested_decision_maker)),
+    source: s(k.source ?? "website"),
+    evidence_url: s(k.evidenceUrl ?? k.evidence_url),
+  };
+}
+
+function csvCell(v: string): string {
+  return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+/** Serialize rows to CSV text with the given column order and a header row. */
+export function toCsv(columns: readonly string[], rows: CsvRow[]): string {
+  const lines = [columns.join(",")];
+  for (const r of rows) lines.push(columns.map((c) => csvCell(r[c] ?? "")).join(","));
+  return lines.join("\n") + "\n";
+}

@@ -51,7 +51,7 @@ export default async function RepCompanyPage({
       ? ["Opportunity identified", "tag-accent-2"]
       : company.lifecycleState === "customer"
         ? ["Existing customer", "tag-neutral"]
-        : ["Cold prospect", "tag-accent"];
+        : ["Prospect", "tag-accent"];
 
   const tel = company.phone ? "tel:" + company.phone.replace(/\D/g, "") : undefined;
   const mapUrl = company.address
@@ -102,9 +102,9 @@ export default async function RepCompanyPage({
               </span>
             </div>
           </div>
-          {(company.industryPrimary || company.industrySub) && (
+          {company.industryPrimary && (
             <div style={{ fontSize: 14, color: "var(--neutral-800)" }}>
-              {[company.industryPrimary, company.industrySub].filter(Boolean).join(" · ")}
+              {company.industryPrimary}
             </div>
           )}
           <div style={{ fontSize: 14, color: "var(--neutral-800)" }}>

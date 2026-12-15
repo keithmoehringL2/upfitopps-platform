@@ -15,11 +15,11 @@ import { showToast } from "@/lib/rep/toast";
 type Rep = { id: string; name: string | null; email: string };
 type Draft = {
   name: string; website: string; phone: string; address: string; city: string; state: string; zip: string;
-  industryPrimary: string; industrySub: string; totalVehicles: string; truckCount: string; vanCount: string; fleetMix: string;
+  industryPrimary: string; totalVehicles: string; truckCount: string; vanCount: string; fleetMix: string;
 };
 const EMPTY: Draft = {
   name: "", website: "", phone: "", address: "", city: "", state: "", zip: "",
-  industryPrimary: "", industrySub: "", totalVehicles: "", truckCount: "", vanCount: "", fleetMix: "",
+  industryPrimary: "", totalVehicles: "", truckCount: "", vanCount: "", fleetMix: "",
 };
 const num = (v: string) => { const n = parseInt(v.replace(/[^0-9]/g, ""), 10); return Number.isFinite(n) ? n : null; };
 
@@ -118,10 +118,7 @@ export function AddCompanyForm({ me, reps }: { me: string; reps: Rep[] }) {
               <Field label="City"><input className="input" value={f.city} onChange={set("city")} style={inp()} /></Field>
               <Field label="State"><input className="input" value={f.state} onChange={set("state")} style={inp()} /></Field>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <Field label="Industry"><input className="input" value={f.industryPrimary} onChange={set("industryPrimary")} placeholder="e.g. HVAC" style={inp()} /></Field>
-              <Field label="Subcategory"><input className="input" value={f.industrySub} onChange={set("industrySub")} style={inp()} /></Field>
-            </div>
+            <Field label="Industry"><input className="input" value={f.industryPrimary} onChange={set("industryPrimary")} placeholder="e.g. HVAC" style={inp()} /></Field>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
               <Field label="Vehicles"><input className="input" value={f.totalVehicles} onChange={set("totalVehicles")} inputMode="numeric" style={inp()} /></Field>
               <Field label="Trucks"><input className="input" value={f.truckCount} onChange={set("truckCount")} inputMode="numeric" style={inp()} /></Field>

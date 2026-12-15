@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upfitopps.com/prep/contacts.schema.json",
+  "title": "UpfitOutreach pipeline — contacts.csv row",
+  "description": "One row per person at a company. DRAFT for L2 review (OF-1). See output-format.md.",
+  "type": "object",
+  "required": ["company_ref", "first_name"],
+  "additionalProperties": false,
+  "properties": {
+    "company_ref": { "type": "string", "minLength": 1, "description": "Must match a company_ref in companies.csv." },
+    "company_id": { "type": ["string", "null"], "description": "UUID; set when the company already exists in the platform." },
+    "first_name": { "type": "string", "minLength": 1 },
+    "last_name": { "type": ["string", "null"] },
+    "title": { "type": ["string", "null"] },
+    "email": { "type": ["string", "null"] },
+    "phone": { "type": ["string", "null"] },
+    "role_category": {
+      "type": ["string", "null"],
+      "enum": ["owner", "executive", "fleet_or_operations", "purchasing", "office", "sales", "technician", "other", null, ""]
+    },
+    "current_status": { "type": ["string", "null"], "enum": ["current", "historical", "unclear", null, ""] },
+    "is_suggested_decision_maker": { "type": ["boolean", "null"], "description": "Suggestion only; never the confirmed primary DM." },
+    "source": { "type": ["string", "null"], "enum": ["source_data", "website", null, ""] },
+    "evidence_url": { "type": ["string", "null"] }
+  }
+}

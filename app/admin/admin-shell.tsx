@@ -12,13 +12,14 @@ export function AdminShell({
   userName,
   children,
 }: {
-  active: "distributors" | "manufacturers";
+  active: "distributors" | "manufacturers" | "data-prep";
   userName?: string | null;
   children: React.ReactNode;
 }) {
   const tabs = [
     { key: "distributors", label: "Distributors", href: "/" },
     { key: "manufacturers", label: "Manufacturers", href: "/manufacturers" },
+    { key: "data-prep", label: "Data prep", href: "/data-prep" },
   ] as const;
 
   return (

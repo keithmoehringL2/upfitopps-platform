@@ -1,0 +1,2 @@
+ALTER TABLE "import_change" ADD COLUMN "contact_id" uuid;--> statement-breakpoint
+ALTER TABLE "import_change" ADD CONSTRAINT "import_change_contact_id_contact_id_fk" FOREIGN KEY ("contact_id") REFERENCES "public"."contact"("id") ON DELETE no action ON UPDATE no action;

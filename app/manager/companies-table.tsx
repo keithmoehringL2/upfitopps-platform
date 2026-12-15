@@ -27,7 +27,7 @@ function statusTag(row: CompanyRow): { label: string; cls: string } {
   }
   if (row.lifecycleState === "opp") return { label: "Opportunity", cls: "tag-accent-2" };
   if (row.lifecycleState === "customer") return { label: "Customer", cls: "tag-neutral" };
-  return { label: "Cold prospect", cls: "tag-accent" };
+  return { label: "Prospect", cls: "tag-accent" };
 }
 
 const FIELD_LABEL: React.CSSProperties = {
@@ -78,7 +78,7 @@ export function CompaniesTable({
       if (status) {
         if (status === "removed" && c.suppressed !== "remove") return false;
         if (status === "dnc" && c.suppressed !== "dnc") return false;
-        if (["cold", "customer", "opp"].includes(status) && (c.suppressed || c.lifecycleState !== status)) return false;
+        if (["prospect", "customer", "opp"].includes(status) && (c.suppressed || c.lifecycleState !== status)) return false;
       }
       if (industry && c.industryPrimary !== industry) return false;
       if (priority === "hi" && pri(c) < 4) return false;
@@ -174,7 +174,7 @@ export function CompaniesTable({
           <label style={FIELD_LABEL}>Status</label>
           <select className="input" value={status} onChange={(e) => setStatus(e.target.value)} style={{ minHeight: 44 }}>
             <option value="">Any status</option>
-            <option value="cold">Cold prospect</option>
+            <option value="prospect">Prospect</option>
             <option value="customer">Existing customer</option>
             <option value="opp">Opportunity</option>
             <option value="removed">Removed from outreach</option>

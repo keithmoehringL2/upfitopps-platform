@@ -24,14 +24,14 @@ const FIELD_LABEL: React.CSSProperties = {
 function typeOf(c: ContactRow): string {
   if (c.lifecycleState === "customer") return "Past customer";
   if (c.lifecycleState === "opp") return "Opportunity";
-  return "Cold prospect";
+  return "Prospect";
 }
 
 export function ContactsTable({ companies }: { companies: ContactRow[] }) {
   const [city, setCity] = useState("");
   const [zip, setZip] = useState("");
   const [industry, setIndustry] = useState("");
-  const [type, setType] = useState(""); // "" | cold | customer
+  const [type, setType] = useState(""); // "" | prospect | customer
   const [priority, setPriority] = useState(""); // "" | hi | mid | lo
 
   const cities = useMemo(() => [...new Set(companies.map((c) => c.city).filter(Boolean))].sort() as string[], [companies]);
@@ -44,7 +44,7 @@ export function ContactsTable({ companies }: { companies: ContactRow[] }) {
         if (city && c.city !== city) return false;
         if (zip && !(c.zip ?? "").startsWith(zip)) return false;
         if (industry && c.industryPrimary !== industry) return false;
-        if (type === "cold" && c.lifecycleState !== "cold") return false;
+        if (type === "prospect" && c.lifecycleState !== "prospect") return false;
         if (type === "customer" && c.lifecycleState !== "customer") return false;
         if (priority === "hi" && pri(c) < 4) return false;
         if (priority === "mid" && (pri(c) < 3 || pri(c) >= 4)) return false;
@@ -93,7 +93,7 @@ export function ContactsTable({ companies }: { companies: ContactRow[] }) {
         <div className="field">
           <label style={FIELD_LABEL}>Type</label>
           <div className="seg" style={{ display: "flex" }}>
-            {[["", "All"], ["cold", "Cold prospect"], ["customer", "Past customer"]].map(([v, label]) => (
+            {[["", "All"], ["prospect", "Prospect"], ["customer", "Past customer"]].map(([v, label]) => (
               <label key={v} className="seg-opt" style={{ flex: 1, justifyContent: "center", padding: "12px 8px", fontSize: 14, minHeight: 44 }}>
                 <input type="radio" name="ctype" checked={type === v} onChange={() => setType(v)} />
                 {label}

@@ -47,7 +47,7 @@ export const accountStatusEnum = pgEnum("account_status", [
 ]);
 
 export const companyStateEnum = pgEnum("company_state", [
-  "cold",
+  "prospect",
   "customer",
   "opp",
 ]);
@@ -221,7 +221,6 @@ export const company = pgTable(
     rootDomain: text("root_domain"),
 
     name: text("name").notNull(),
-    legalName: text("legal_name"),
     address: text("address"),
     city: text("city"),
     state: text("state"),
@@ -229,7 +228,6 @@ export const company = pgTable(
     website: text("website"),
     phone: text("phone"),
     industryPrimary: text("industry_primary"),
-    industrySub: text("industry_sub"),
     description: text("description"),
     // Free-text notes a rep keeps on the company (shown at the top of the record).
     // Separate from `description` (which import/data-prep manages) so a re-import
@@ -250,7 +248,7 @@ export const company = pgTable(
       () => manufacturerProgram.id,
     ),
 
-    lifecycleState: companyStateEnum("lifecycle_state").notNull().default("cold"),
+    lifecycleState: companyStateEnum("lifecycle_state").notNull().default("prospect"),
     suppressed: suppressionEnum("suppressed"),
     nextEligibleDate: date("next_eligible_date"),
     touchIntervalDays: integer("touch_interval_days"),
@@ -502,8 +500,11 @@ export const importChange = pgTable(
     companyId: uuid("company_id")
       .notNull()
       .references(() => company.id),
+    // Set when this change is to a CONTACT (imported alongside the company file);
+    // null for company-level changes. companyId is then the contact's company.
+    contactId: uuid("contact_id").references(() => contact.id),
     wasInsert: boolean("was_insert").notNull(),
-    before: jsonb("before"), // prior descriptive fields for updates; null for inserts
+    before: jsonb("before"), // prior fields for updates; null for inserts
   },
   (t) => [index("import_change_batch_idx").on(t.importBatchId)],
 );
