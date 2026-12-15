@@ -32,6 +32,37 @@ def _utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
 
+# A dropped/closed DB connection surfaces as one of these; Neon closes idle or
+# migrating connections, so the worker must reconnect rather than crash.
+_CONN_ERRORS = (psycopg.OperationalError, psycopg.InterfaceError)
+_RECONNECT_MAX_DELAY = 30.0
+
+
+def _interruptible_sleep(seconds: float) -> None:
+    """Sleep, but wake promptly if a stop signal arrives (so SIGTERM during a
+    poll or reconnect backoff exits without waiting out the whole interval)."""
+    end = time.monotonic() + seconds
+    while not _stop:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.5, remaining))
+
+
+def _connect_with_retry() -> psycopg.Connection | None:
+    """Connect, retrying with exponential backoff on connection errors. Returns
+    None if a stop signal arrives before a connection is established."""
+    delay = 1.0
+    while not _stop:
+        try:
+            return connect()
+        except _CONN_ERRORS as exc:
+            log.warning("db connect failed (%s); retrying in %.0fs", exc, delay)
+            _interruptible_sleep(delay)
+            delay = min(delay * 2, _RECONNECT_MAX_DELAY)
+    return None
+
+
 def _process(conn: psycopg.Connection, job: dict[str, Any]) -> None:
     jobs.mark_running(conn, job["id"])
     started = _utcnow()
@@ -67,16 +98,45 @@ def run() -> None:
         config.POLL_INTERVAL_SECONDS, config.MAX_ATTEMPTS,
     )
 
-    conn = connect()
+    conn = _connect_with_retry()
+    if conn is None:
+        log.info("prep worker stopped")
+        return
     try:
         while not _stop:
-            job = jobs.claim_next_job(conn)
-            if job is None:
-                time.sleep(config.POLL_INTERVAL_SECONDS)
-                continue
-            _process(conn, job)
+            current: dict[str, Any] | None = None
+            try:
+                current = jobs.claim_next_job(conn)
+                if current is None:
+                    _interruptible_sleep(config.POLL_INTERVAL_SECONDS)
+                    continue
+                _process(conn, current)
+            except _CONN_ERRORS as exc:
+                # The connection dropped (idle timeout, Neon restart, network).
+                # Reconnect and keep going instead of crashing the worker.
+                log.warning("db connection lost (%s); reconnecting", exc)
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001 — already broken; closing is best-effort
+                    pass
+                reconnected = _connect_with_retry()
+                if reconnected is None:
+                    break
+                conn = reconnected
+                if current is not None:
+                    # The in-flight job was interrupted mid-run; fail/retry it so
+                    # it isn't left stuck in 'running' and unclaimable.
+                    try:
+                        jobs.mark_failed_or_retry(
+                            conn, current, "db connection lost during processing", config.MAX_ATTEMPTS
+                        )
+                    except Exception:  # noqa: BLE001
+                        log.exception("could not reset interrupted job %s", current.get("id"))
     finally:
-        conn.close()
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
         log.info("prep worker stopped")
 
 
