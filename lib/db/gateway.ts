@@ -1557,11 +1557,11 @@ export const data = {
    * expired. Rep-set promises and pending No-Contact Retries live in the
    * Follow-up Queue instead.
    *
-   * The order is STABLE: companies are ranked by their queue position
-   * (`queuedAt`), then by priority within an intake, then name. Because the
-   * position is stamped on entry and only reset when a company is parked/rested,
-   * a fresh import or a rep being away for a week never reshuffles the prospects
-   * at the top — new arrivals queue behind what's already there.
+   * Order: priority first (5 → 1, blanks last), so a rep or manager can pull a
+   * company to the top by raising its priority. Within a priority level the
+   * order is stable by queue position (`queuedAt`), then name: the position is
+   * stamped on entry and only reset when a company is parked/rested, so within
+   * a level new arrivals and re-entrants queue behind what's already there.
    */
   async listRepQueue(ctx: AuthContext) {
     const distributorId = requireDistributorScope(ctx);
@@ -1587,8 +1587,8 @@ export const data = {
         ),
       )
       .orderBy(
-        company.queuedAt,
         sql`${company.priorityScore} desc nulls last`,
+        company.queuedAt,
         company.name,
       );
   },
@@ -2095,6 +2095,27 @@ export const data = {
     await writeAudit(db, {
       distributorId: target.distributorId, actorUserId: ctx.userId, action: "company.details_edited",
       targetType: "company", targetId: companyId, before, after,
+    });
+  },
+
+  /**
+   * Manually set a company's priority score: a whole number 1–5, or null to
+   * clear it. Reps may set it on companies they own; managers on any company in
+   * their distributor. The Prospects queue orders by this within an intake.
+   */
+  async setCompanyPriority(ctx: AuthContext, companyId: string, score: number | null) {
+    if (score !== null && !(Number.isInteger(score) && score >= 1 && score <= 5)) {
+      throw new ForbiddenError("Priority must be blank or a whole number from 1 to 5.");
+    }
+    const target = await this.getCompanyInScope(ctx, companyId);
+    if (!target) throw new NotFoundError("Company not found in scope");
+    const db = getDb();
+    const value = score === null ? null : score.toFixed(1);
+    await db.update(company).set({ priorityScore: value, updatedAt: new Date() }).where(eq(company.id, companyId));
+    await writeAudit(db, {
+      distributorId: target.distributorId, actorUserId: ctx.userId, action: "company.priority_set",
+      targetType: "company", targetId: companyId,
+      before: { priorityScore: target.priorityScore }, after: { priorityScore: value },
     });
   },
 

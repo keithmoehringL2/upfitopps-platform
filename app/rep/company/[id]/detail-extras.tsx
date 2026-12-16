@@ -9,6 +9,7 @@ import {
   setContactDecisionMakerAction,
   saveCompanyNotesAction,
   updateCompanyDetailsAction,
+  setCompanyPriorityAction,
   addOpportunityAction,
   updateOpportunityAction,
   setOpportunityStatusAction,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/rep/actions";
 import { showToast } from "@/lib/rep/toast";
 import type { CompanyDetailsRow } from "@/lib/rep/company-details";
+import { fmtPriority } from "@/lib/rep/priority";
 
 export interface ContactRow {
   id: string;
@@ -181,6 +183,103 @@ export function CompanyDetailsEditor({
           Cancel
         </button>
       </div>
+    </div>
+  );
+}
+
+const PRIORITY_CHOICES: (number | null)[] = [null, 1, 2, 3, 4, 5];
+
+/**
+ * The priority score in the company header. Tapping it opens a picker to set it
+ * by hand to blank or 1–5 (the Prospects queue sorts by it).
+ */
+export function PriorityPicker({
+  companyId,
+  score,
+  size = 30,
+}: {
+  companyId: string;
+  score: string | null;
+  size?: number;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [open, setOpen] = useState(false);
+  const current = score == null ? null : parseFloat(score);
+
+  // Close on Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  function choose(v: number | null) {
+    if (v === current || (v === null && current === null)) { setOpen(false); return; }
+    start(async () => {
+      const res = await setCompanyPriorityAction(companyId, v);
+      if (res.error) showToast(res.error);
+      else { setOpen(false); showToast(v === null ? "Priority cleared." : `Priority set to ${v}.`); router.refresh(); }
+    });
+  }
+
+  return (
+    <div style={{ position: "relative", flex: "none" }}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Change priority"
+        style={{
+          display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2,
+          background: "transparent", border: "none", padding: 0, cursor: "pointer", font: "inherit", color: "inherit",
+        }}
+      >
+        <span style={{ fontSize: size, fontWeight: 600, lineHeight: 1 }}>{fmtPriority(score)}</span>
+        <span style={{ fontSize: 10, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--accent-700)", display: "flex", alignItems: "center", gap: 3 }}>
+          priority / 5 <i className="ph-duotone ph-caret-down" style={{ fontSize: 11 }} />
+        </span>
+      </button>
+
+      {open && (
+        <>
+          {/* Tap outside to close */}
+          <div onClick={() => setOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 30 }} />
+          <div
+            role="menu"
+            aria-label="Set priority"
+            style={{
+              position: "absolute", top: "calc(100% + 8px)", right: 0, zIndex: 31,
+              background: "#fff", border: "1px solid var(--divider)", borderRadius: "var(--radius-md)",
+              boxShadow: "var(--shadow-lg)", padding: 10, display: "flex", flexDirection: "column", gap: 8,
+            }}
+          >
+            <span style={{ fontSize: 12, color: "var(--neutral-700)", whiteSpace: "nowrap" }}>Set priority (5 = highest)</span>
+            <div style={{ display: "flex", gap: 6 }}>
+              {PRIORITY_CHOICES.map((v) => {
+                const selected = v === null ? current === null : current === v;
+                return (
+                  <button
+                    key={v ?? "blank"}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    aria-label={v === null ? "Blank" : `Priority ${v}`}
+                    disabled={pending}
+                    onClick={() => choose(v)}
+                    className={`btn ${selected ? "btn-primary" : "btn-secondary"}`}
+                    style={{ minHeight: 40, width: 40, padding: 0, justifyContent: "center", fontSize: 16, fontWeight: 600 }}
+                  >
+                    {v ?? "—"}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

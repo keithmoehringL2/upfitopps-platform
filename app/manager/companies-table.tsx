@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { assignCompaniesAction } from "@/lib/manager/actions";
 import { REPORT_VIEWS, isReportView, type ReportFacts, type ReportViewKey } from "@/lib/manager/report-views";
+import { fmtPriority } from "@/lib/rep/priority";
 
 export interface CompanyRow {
   id: string;
@@ -344,7 +345,7 @@ export function CompaniesTable({
                       <span style={{ fontSize: 12, color: "var(--neutral-700)" }}>{r.city}</span>
                     </div>
                   </td>
-                  <td style={{ textAlign: "right", fontWeight: 600 }}>{r.priorityScore ?? "—"}</td>
+                  <td style={{ textAlign: "right", fontWeight: 600 }}>{fmtPriority(r.priorityScore)}</td>
                   <td style={{ color: r.ownerUserId ? "var(--text)" : "var(--neutral-600)" }}>
                     {r.ownerUserId ? repEmail.get(r.ownerUserId) ?? "Assigned" : "Unassigned"}
                   </td>

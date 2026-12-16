@@ -5,7 +5,7 @@ import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { ManagerShell } from "../../manager-shell";
 import { LogOutcomeForm } from "@/app/rep/company/[id]/log-form";
-import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection } from "@/app/rep/company/[id]/detail-extras";
+import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection, PriorityPicker } from "@/app/rep/company/[id]/detail-extras";
 import { pickCompanyDetails } from "@/lib/rep/company-details";
 import { ToastHost } from "@/app/rep/toast-host";
 
@@ -95,12 +95,7 @@ export default async function ManagerCompanyPage({
               <span className="tag tag-neutral">Owner: {ownerEmail ?? "Unassigned"}</span>
             </div>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", flex: "none" }}>
-            <span style={{ fontSize: 34, fontWeight: 600, lineHeight: 1 }}>{company.priorityScore ?? "—"}</span>
-            <span style={{ fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--neutral-700)" }}>
-              priority / 5
-            </span>
-          </div>
+          <PriorityPicker companyId={company.id} score={company.priorityScore} size={34} />
         </div>
 
         {/* Key facts */}

@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { searchZipAction, type ZipRow } from "@/lib/rep/actions";
 import { ZipMap, directionsUrl } from "./zip-map";
+import { fmtPriority } from "@/lib/rep/priority";
 
 export function ZipSearch({ apiKey }: { apiKey?: string }) {
   const [zip, setZip] = useState("");
@@ -73,7 +74,7 @@ export function ZipSearch({ apiKey }: { apiKey?: string }) {
                 </span>
               </div>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
-                <span style={{ fontSize: 16, fontWeight: 600 }}>{r.priorityScore ?? "—"}</span>
+                <span style={{ fontSize: 16, fontWeight: 600 }}>{fmtPriority(r.priorityScore)}</span>
                 <a href={directionsUrl(r)} target="_blank" rel="noopener" className="btn btn-secondary" style={{ minHeight: 34, fontSize: 13, padding: "4px 10px" }}>
                   <i className="ph-duotone ph-navigation-arrow" />
                   <span>Route</span>

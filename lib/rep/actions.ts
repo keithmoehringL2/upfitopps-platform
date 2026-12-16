@@ -144,6 +144,23 @@ export async function updateCompanyDetailsAction(companyId: string, fields: Comp
   }
 }
 
+/** Manually set a company's priority (1–5, or null for blank). */
+export async function setCompanyPriorityAction(companyId: string, score: number | null): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
+  try {
+    await data.setCompanyPriority(ctx, companyId, score);
+    revalidatePath("/rep");
+    revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath("/rep/companies");
+    revalidatePath(`/manager/companies/${companyId}`);
+    revalidatePath("/manager/companies");
+    return { ok: true };
+  } catch {
+    return { error: "Could not set the priority." };
+  }
+}
+
 export type ContactFields = {
   firstName: string;
   lastName?: string;

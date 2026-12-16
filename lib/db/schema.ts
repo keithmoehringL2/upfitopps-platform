@@ -271,8 +271,8 @@ export const company = pgTable(
     attemptCount: integer("no_contact_attempts").notNull().default(0),
     // Stable cold-queue position. Set on entry (import/creation, via the
     // default) and reset to now() whenever the company is parked/rested, so
-    // re-entrants go to the back. The cold queue orders by this, then priority,
-    // so a fresh import or a week away never reshuffles unworked prospects.
+    // re-entrants go to the back of their priority level. The cold queue orders
+    // by priority first, then this.
     queuedAt: timestamp("queued_at", { withTimezone: true }).notNull().defaultNow(),
     ownerUserId: uuid("owner_user_id").references(() => user.id),
 

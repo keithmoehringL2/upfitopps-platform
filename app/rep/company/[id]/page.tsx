@@ -5,7 +5,7 @@ import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { LogOutcomeForm } from "./log-form";
-import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection } from "./detail-extras";
+import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection, PriorityPicker } from "./detail-extras";
 import { pickCompanyDetails } from "@/lib/rep/company-details";
 import { MessageBubbles } from "../../message-bubbles";
 
@@ -96,12 +96,7 @@ export default async function RepCompanyPage({
             <h2 style={{ margin: 0, fontSize: 27, fontWeight: 600, lineHeight: 1.12, textWrap: "pretty" }}>
               {company.name}
             </h2>
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", flex: "none" }}>
-              <span style={{ fontSize: 30, fontWeight: 600, lineHeight: 1 }}>{company.priorityScore ?? "—"}</span>
-              <span style={{ fontSize: 10, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--neutral-700)" }}>
-                priority / 5
-              </span>
-            </div>
+            <PriorityPicker companyId={company.id} score={company.priorityScore} />
           </div>
           {company.industryPrimary && (
             <div style={{ fontSize: 14, color: "var(--neutral-800)" }}>

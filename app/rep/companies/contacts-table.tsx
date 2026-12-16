@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { fmtPriority } from "@/lib/rep/priority";
 
 export interface ContactRow {
   id: string;
@@ -138,7 +139,7 @@ export function ContactsTable({ companies }: { companies: ContactRow[] }) {
               </span>
             </div>
             <span style={{ fontSize: 14 }}>{c.zip ?? "—"}</span>
-            <span style={{ fontSize: 15, fontWeight: 600, textAlign: "right" }}>{c.priorityScore ?? "—"}</span>
+            <span style={{ fontSize: 15, fontWeight: 600, textAlign: "right" }}>{fmtPriority(c.priorityScore)}</span>
           </Link>
         ))}
         {rows.length === 0 && (

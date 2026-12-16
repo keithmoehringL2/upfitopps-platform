@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getSkipped } from "@/lib/rep/session-state";
 import { pendingCompanyIds } from "@/lib/rep/outbox";
+import { fmtPriority } from "@/lib/rep/priority";
 
 export interface QueueRow {
   id: string;
@@ -90,7 +91,7 @@ export function QueueList({
                 {metaSuffix}
               </span>
             </div>
-            <span style={{ fontSize: 18, fontWeight: 600 }}>{c.priorityScore ?? "—"}</span>
+            <span style={{ fontSize: 18, fontWeight: 600 }}>{fmtPriority(c.priorityScore)}</span>
             {status === "done" ? (
               <i className="ph-duotone ph-check-circle" style={{ fontSize: 18, color: "var(--accent-700)" }} />
             ) : status === "skipped" ? (
