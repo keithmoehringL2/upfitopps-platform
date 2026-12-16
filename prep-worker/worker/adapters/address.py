@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from .base import AddressChecker, AddressQuery, AddressResult
+from .http_retry import call_with_retry
 
 
 class StubAddressChecker:
@@ -57,9 +58,12 @@ class SmartyAddressChecker:
         if query.unit:
             params["secondary"] = query.unit
 
-        resp = httpx.get(self._URL, params=params, timeout=15.0)
-        resp.raise_for_status()
-        candidates = resp.json()
+        def _do():
+            resp = httpx.get(self._URL, params=params, timeout=15.0)
+            resp.raise_for_status()
+            return resp.json()
+
+        candidates = call_with_retry(_do, "address check")
         if not candidates:
             return AddressResult(
                 standardized_street=query.street,
