@@ -155,21 +155,27 @@ export async function createLocalSearchRunAction(
   return { runId: run.id };
 }
 
-export type VioRunInput = {
-  distributorId: string;
-  name?: string;
-  industries: string[]; // selected industries (checkbox list); [] = include all
-  filename: string;
-  contentBase64: string; // raw .xlsx bytes, base64 (worker rolls it up)
-};
-
+// The VIO workbook is uploaded via FormData (multipart), not as a base64 string
+// argument — a ~10 MB JSON-serialized arg breaks the Server Action request parser.
 export async function createVioRunAction(
-  input: VioRunInput,
+  formData: FormData,
 ): Promise<{ runId: string } | { error: string }> {
   if (!(await requireL2())) return { error: "not_authorized" };
-  if (!input.distributorId) return { error: "no_distributor" };
-  if (!input.filename?.toLowerCase().endsWith(".xlsx")) return { error: "not_xlsx" };
-  if (!input.contentBase64) return { error: "no_file" };
+  const distributorId = String(formData.get("distributorId") ?? "");
+  const name = String(formData.get("name") ?? "");
+  const file = formData.get("file");
+  let industries: string[] = [];
+  try {
+    const raw = JSON.parse(String(formData.get("industries") ?? "[]"));
+    if (Array.isArray(raw)) industries = raw.map(String);
+  } catch {
+    industries = [];
+  }
+  if (!distributorId) return { error: "no_distributor" };
+  if (!(file instanceof File)) return { error: "no_file" };
+  if (!file.name.toLowerCase().endsWith(".xlsx")) return { error: "not_xlsx" };
+
+  const contentBase64 = Buffer.from(await file.arrayBuffer()).toString("base64");
   const me = await getCurrentUser();
   const prep = getPrepDb();
   const [sv] = await prep
@@ -181,11 +187,11 @@ export async function createVioRunAction(
   const [run] = await prep
     .insert(prepRuns)
     .values({
-      distributorId: input.distributorId,
+      distributorId,
       tool: "vio",
-      name: input.name?.trim() || null,
+      name: name.trim() || null,
       status: "pending",
-      selectedIndustries: input.industries,
+      selectedIndustries: industries,
       settingsVersionId: sv?.id ?? null,
       startedBy: me?.id ?? null,
       startedAt: new Date(),
@@ -194,10 +200,10 @@ export async function createVioRunAction(
 
   await prep.insert(prepSourceFiles).values({
     runId: run.id,
-    distributorId: input.distributorId,
+    distributorId,
     kind: "vio",
-    content: input.contentBase64,
-    filename: input.filename,
+    content: contentBase64,
+    filename: file.name,
   });
 
   await prep.insert(prepJobs).values({

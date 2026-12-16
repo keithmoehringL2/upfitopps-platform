@@ -6,6 +6,13 @@ const nextConfig = {
   turbopack: {
     root: import.meta.dirname,
   },
+  experimental: {
+    // VIO workbook uploads go through a Server Action as base64 (a 7.7 MB xlsx
+    // is ~10 MB encoded), so lift the default 1 MB Server Action body cap.
+    serverActions: {
+      bodySizeLimit: "50mb",
+    },
+  },
 };
 
 export default nextConfig;
