@@ -82,6 +82,12 @@ class _TextParser(HTMLParser):
         return collapse_ws(" ".join(self._chunks))
 
 
+def strip_nul(text: Optional[str]) -> str:
+    """Postgres text can't hold NUL (0x00) bytes; some sites serve them (binary
+    junk or a mis-declared encoding). Drop them before storing a page."""
+    return (text or "").replace("\x00", "")
+
+
 def extract_text(html: str) -> str:
     p = _TextParser()
     try:

@@ -307,13 +307,14 @@ def _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer) -> tup
             # Store raw HTML — SH-7 reads metadata (title/og/schema/h1), SH-9 reads
             # extracted text. A blob backend can replace this via storage_path.
             page_type = crawl.classify_page_type(url, "", keyword_map)
-            content_hash = hashlib.sha1(fr.text.encode("utf-8", "ignore")).hexdigest()
+            content = crawl.strip_nul(fr.text)  # a NUL byte fails the insert and the whole job
+            content_hash = hashlib.sha1(content.encode("utf-8", "ignore")).hexdigest()
             conn.execute(
                 "INSERT INTO prep_web_pages (root_domain, url, page_type, fetched_at, content_hash, content, rendered) "
                 "VALUES (%s, %s, %s, now(), %s, %s, %s) "
                 "ON CONFLICT (url) DO UPDATE SET page_type=EXCLUDED.page_type, fetched_at=now(), "
                 "content_hash=EXCLUDED.content_hash, content=EXCLUDED.content, rendered=EXCLUDED.rendered",
-                (domain, url, page_type, content_hash, fr.text, fr.rendered),
+                (domain, url, page_type, content_hash, content, fr.rendered),
             )
             written += 1
     return False, written
