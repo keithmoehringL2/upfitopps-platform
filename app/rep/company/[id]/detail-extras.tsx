@@ -8,16 +8,19 @@ import {
   removeContactAction,
   setContactDecisionMakerAction,
   saveCompanyNotesAction,
+  updateCompanyDetailsAction,
   addOpportunityAction,
   updateOpportunityAction,
   setOpportunityStatusAction,
   removeOpportunityAction,
   listOpportunitiesPageAction,
   type ContactFields,
+  type CompanyDetailFields,
   type OpportunityFields,
   type OpportunityRow,
 } from "@/lib/rep/actions";
 import { showToast } from "@/lib/rep/toast";
+import type { CompanyDetailsRow } from "@/lib/rep/company-details";
 
 export interface ContactRow {
   id: string;
@@ -77,6 +80,108 @@ export function CompanyNotes({ companyId, initial }: { companyId: string; initia
         </button>
       )}
     </section>
+  );
+}
+
+type DetailDraft = Record<Exclude<keyof CompanyDetailFields, "totalVehicles" | "truckCount" | "vanCount">, string> & {
+  totalVehicles: string; truckCount: string; vanCount: string;
+};
+
+const toDraft = (c: CompanyDetailsRow): DetailDraft => ({
+  phone: c.phone ?? "", website: c.website ?? "", address: c.address ?? "", city: c.city ?? "",
+  state: c.state ?? "", zip: c.zip ?? "", industryPrimary: c.industryPrimary ?? "",
+  totalVehicles: c.totalVehicles?.toString() ?? "", truckCount: c.truckCount?.toString() ?? "", vanCount: c.vanCount?.toString() ?? "",
+});
+
+const toCount = (s: string): number | null => {
+  const v = parseInt(s, 10);
+  return Number.isFinite(v) && v >= 0 ? v : null;
+};
+
+/**
+ * Edit the company's own details (phone, website, address, industry, fleet).
+ * Every field is shown, filled or empty, so missing data can be added. When the
+ * company has no phone, the trigger reads "Add phone number" as a primary
+ * button, standing in for the call button.
+ */
+export function CompanyDetailsEditor({
+  companyId,
+  details,
+  addPhoneProminent = false,
+}: {
+  companyId: string;
+  details: CompanyDetailsRow;
+  addPhoneProminent?: boolean;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState<DetailDraft>(() => toDraft(details));
+  const set = (k: keyof DetailDraft) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+
+  function begin() {
+    setF(toDraft(details));
+    setOpen(true);
+  }
+
+  function save() {
+    start(async () => {
+      const res = await updateCompanyDetailsAction(companyId, {
+        phone: f.phone, website: f.website, address: f.address, city: f.city, state: f.state, zip: f.zip,
+        industryPrimary: f.industryPrimary,
+        totalVehicles: toCount(f.totalVehicles), truckCount: toCount(f.truckCount), vanCount: toCount(f.vanCount),
+      });
+      if (res.error) showToast(res.error);
+      else { setOpen(false); showToast("Company details saved."); router.refresh(); }
+    });
+  }
+
+  if (!open) {
+    return addPhoneProminent ? (
+      <button type="button" onClick={begin} className="btn btn-primary" style={{ minHeight: 56, fontSize: 18 }}>
+        <i className="ph-duotone ph-phone-plus" style={{ fontSize: 22 }} />
+        <span>Add phone number</span>
+      </button>
+    ) : (
+      <button type="button" onClick={begin} className="btn btn-ghost" style={{ alignSelf: "flex-start", paddingLeft: 0, minHeight: 40 }}>
+        <i className="ph-duotone ph-pencil-simple" />
+        <span>Edit company details</span>
+      </button>
+    );
+  }
+
+  const input = (k: keyof DetailDraft, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <Field label={label}>
+      <input className="input" value={f[k]} onChange={set(k)} style={{ minHeight: 44, fontSize: 15 }} {...props} />
+    </Field>
+  );
+
+  return (
+    <div style={{ padding: 14, border: "1px solid var(--divider)", borderRadius: "var(--radius-lg)", display: "flex", flexDirection: "column", gap: 12 }}>
+      <h4 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>Company details</h4>
+      {input("phone", "Phone", { inputMode: "tel", autoComplete: "off", placeholder: "(555) 555-5555", autoFocus: addPhoneProminent })}
+      {input("website", "Website", { inputMode: "url", autoCapitalize: "none", placeholder: "example.com" })}
+      {input("address", "Street address")}
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.6fr) minmax(0,0.7fr) minmax(0,1fr)", gap: 10 }}>
+        {input("city", "City")}
+        {input("state", "State", { maxLength: 2, autoCapitalize: "characters" })}
+        {input("zip", "ZIP", { inputMode: "numeric" })}
+      </div>
+      {input("industryPrimary", "Industry")}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 10 }}>
+        {input("totalVehicles", "Vehicles", { inputMode: "numeric" })}
+        {input("truckCount", "Trucks", { inputMode: "numeric" })}
+        {input("vanCount", "Vans", { inputMode: "numeric" })}
+      </div>
+      <div style={{ display: "flex", gap: 10 }}>
+        <button type="button" disabled={pending} onClick={save} className="btn btn-primary" style={{ minHeight: 44 }}>
+          {pending ? "Saving…" : "Save details"}
+        </button>
+        <button type="button" disabled={pending} onClick={() => setOpen(false)} className="btn btn-ghost" style={{ minHeight: 44 }}>
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }
 

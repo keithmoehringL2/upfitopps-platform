@@ -1,0 +1,26 @@
+// The company fields a rep or manager can edit from the company record. A plain
+// (non-client) module so server pages can pick them from a full company row
+// before handing them to the client-side CompanyDetailsEditor.
+
+/** Just the editable detail fields, picked from a full company row (so the
+ *  client component isn't handed the whole record). */
+export function pickCompanyDetails(c: CompanyDetailsRow): CompanyDetailsRow {
+  return {
+    phone: c.phone, website: c.website, address: c.address, city: c.city, state: c.state, zip: c.zip,
+    industryPrimary: c.industryPrimary, totalVehicles: c.totalVehicles, truckCount: c.truckCount, vanCount: c.vanCount,
+  };
+}
+
+export interface CompanyDetailsRow {
+  phone: string | null;
+  website: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  industryPrimary: string | null;
+  totalVehicles: number | null;
+  truckCount: number | null;
+  vanCount: number | null;
+}
+

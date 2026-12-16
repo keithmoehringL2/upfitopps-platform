@@ -5,7 +5,8 @@ import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { LogOutcomeForm } from "./log-form";
-import { CompanyNotes, ContactsSection, OpportunitiesSection } from "./detail-extras";
+import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection } from "./detail-extras";
+import { pickCompanyDetails } from "@/lib/rep/company-details";
 import { MessageBubbles } from "../../message-bubbles";
 
 export default async function RepCompanyPage({
@@ -134,10 +135,15 @@ export default async function RepCompanyPage({
 
         {/* Call actions */}
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: -8 }}>
-          <a href={tel} className="btn btn-primary" style={{ minHeight: 56, fontSize: 18 }}>
-            <i className="ph-duotone ph-phone" style={{ fontSize: 22 }} />
-            <span>{company.phone ? `Call ${company.phone}` : "No phone on file"}</span>
-          </a>
+          {company.phone ? (
+            <a href={tel} className="btn btn-primary" style={{ minHeight: 56, fontSize: 18 }}>
+              <i className="ph-duotone ph-phone" style={{ fontSize: 22 }} />
+              <span>Call {company.phone}</span>
+            </a>
+          ) : (
+            // No phone: the editor's "Add phone number" button takes the call button's place.
+            <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} addPhoneProminent />
+          )}
           <div style={{ display: "flex", gap: 10 }}>
             <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ flex: 1, minHeight: 44 }}>
               <i className="ph-duotone ph-map-pin" />
@@ -148,6 +154,7 @@ export default async function RepCompanyPage({
               Website
             </a>
           </div>
+          {company.phone && <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} />}
         </div>
 
         {/* Notes — rep-editable, at the top of the record */}

@@ -5,7 +5,8 @@ import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { ManagerShell } from "../../manager-shell";
 import { LogOutcomeForm } from "@/app/rep/company/[id]/log-form";
-import { CompanyNotes, ContactsSection, OpportunitiesSection } from "@/app/rep/company/[id]/detail-extras";
+import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection } from "@/app/rep/company/[id]/detail-extras";
+import { pickCompanyDetails } from "@/lib/rep/company-details";
 import { ToastHost } from "@/app/rep/toast-host";
 
 // Manager company profile: the full company record for any company in the
@@ -117,6 +118,9 @@ export default async function ManagerCompanyPage({
           <Stat label="Attempts" value={String(interactions.length)} />
           <Stat label="Last outreach" value={lastLabel} />
           <Stat label="Next" value={nextLabel} />
+        </div>
+        <div style={{ marginTop: -16, maxWidth: 560 }}>
+          <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} />
         </div>
 
         {company.priorityExplanation && (

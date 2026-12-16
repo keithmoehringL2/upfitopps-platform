@@ -124,6 +124,26 @@ export async function saveCompanyNotesAction(companyId: string, notes: string): 
   }
 }
 
+export type CompanyDetailFields = {
+  phone?: string; website?: string; address?: string; city?: string; state?: string; zip?: string;
+  industryPrimary?: string; totalVehicles?: number | null; truckCount?: number | null; vanCount?: number | null;
+};
+
+/** Edit the company's own details from its record (rep-owned, or any for a manager). */
+export async function updateCompanyDetailsAction(companyId: string, fields: CompanyDetailFields): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
+  try {
+    await data.updateCompanyDetails(ctx, companyId, fields);
+    revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
+    revalidatePath("/manager/companies");
+    return { ok: true };
+  } catch (e) {
+    return { error: e instanceof Error && e.message.includes("website") ? e.message : "Could not save the company details." };
+  }
+}
+
 export type ContactFields = {
   firstName: string;
   lastName?: string;

@@ -2048,6 +2048,56 @@ export const data = {
       .where(eq(company.id, companyId));
   },
 
+  /**
+   * Edit a company's own details (phone, website, address, industry, fleet) from
+   * the company record. Reps may edit companies they own; managers any company in
+   * their distributor. Blank values clear the field. A website change re-derives
+   * the root domain (used for de-duplication) and is refused if another company
+   * in the distributor already has that domain.
+   */
+  async updateCompanyDetails(
+    ctx: AuthContext,
+    companyId: string,
+    fields: {
+      phone?: string; website?: string; address?: string; city?: string; state?: string; zip?: string;
+      industryPrimary?: string; totalVehicles?: number | null; truckCount?: number | null; vanCount?: number | null;
+    },
+  ) {
+    const target = await this.getCompanyInScope(ctx, companyId);
+    if (!target) throw new NotFoundError("Company not found in scope");
+    const db = getDb();
+    const t = (v?: string) => v?.trim() || null;
+    const n = (v?: number | null) => (v == null || !Number.isFinite(v) || v < 0 ? null : Math.round(v));
+    const website = t(fields.website);
+    const rd = rootDomain(website);
+    if (rd && rd !== target.rootDomain) {
+      const [dup] = await db
+        .select({ id: company.id })
+        .from(company)
+        .where(and(eq(company.distributorId, target.distributorId), eq(company.rootDomain, rd)))
+        .limit(1);
+      if (dup && dup.id !== companyId) throw new ForbiddenError("Another company already has this website.");
+    }
+    const after = {
+      phone: t(fields.phone), website, address: t(fields.address), city: t(fields.city),
+      state: t(fields.state), zip: t(fields.zip), industryPrimary: t(fields.industryPrimary),
+      totalVehicles: n(fields.totalVehicles), truckCount: n(fields.truckCount), vanCount: n(fields.vanCount),
+    };
+    const before = {
+      phone: target.phone, website: target.website, address: target.address, city: target.city,
+      state: target.state, zip: target.zip, industryPrimary: target.industryPrimary,
+      totalVehicles: target.totalVehicles, truckCount: target.truckCount, vanCount: target.vanCount,
+    };
+    await db
+      .update(company)
+      .set({ ...after, rootDomain: rd ?? target.rootDomain, updatedAt: new Date() })
+      .where(eq(company.id, companyId));
+    await writeAudit(db, {
+      distributorId: target.distributorId, actorUserId: ctx.userId, action: "company.details_edited",
+      targetType: "company", targetId: companyId, before, after,
+    });
+  },
+
   /** A contact in the caller's distributor, or null. */
   async getContactInScope(ctx: AuthContext, contactId: string) {
     const distributorId = requireDistributorScope(ctx);
