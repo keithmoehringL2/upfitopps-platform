@@ -152,6 +152,23 @@ a {
 .input:hover { border-color: color-mix(in srgb, var(--color-text) 45%, transparent); }
 .input:focus-visible { border-color: var(--accent-500); outline-offset: 0; }
 textarea.input { min-height: 90px; resize: vertical; }
+/* iOS Safari gives native date/time inputs an intrinsic min width that ignores
+   width: 100%, so they spill past narrow screens. Drop the native appearance
+   and min width so they size like every other field. */
+input.input[type="date"],
+input.input[type="time"],
+input.input[type="datetime-local"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+input.input[type="date"]::-webkit-date-and-time-value,
+input.input[type="time"]::-webkit-date-and-time-value,
+input.input[type="datetime-local"]::-webkit-date-and-time-value {
+  text-align: left;
+}
 
 /* segmented control */
 .seg {
