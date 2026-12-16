@@ -233,6 +233,7 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
   const router = useRouter();
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const fullName = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
 
   function toggleDm() {
@@ -245,7 +246,7 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
   function remove() {
     start(async () => {
       const res = await removeContactAction(contact.id, companyId);
-      if (res.error) showToast(res.error);
+      if (res.error) { showToast(res.error); setConfirmingRemove(false); }
       else { showToast("Contact removed."); router.refresh(); }
     });
   }
@@ -265,43 +266,92 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
     );
   }
 
+  const iconBtn: React.CSSProperties = { minHeight: 36, width: 36, padding: 0, justifyContent: "center", fontSize: 18 };
+
   return (
     <div style={{ padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: "var(--radius-lg)", display: "flex", flexDirection: "column", gap: 8 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-          <span style={{ fontSize: 16, fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            {fullName}
-            {contact.isDecisionMaker && <span className="tag tag-accent" style={{ fontSize: 11 }}>Decision-maker</span>}
-          </span>
-          {contact.title && <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>{contact.title}</span>}
+      {/* Name · title, with edit/remove in the upper right */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+        <div style={{ minWidth: 0, paddingTop: 6, fontSize: 16, lineHeight: 1.3 }}>
+          <span style={{ fontWeight: 600 }}>{fullName}</span>
+          {contact.title && <span style={{ fontSize: 14, color: "var(--neutral-700)" }}> · {contact.title}</span>}
+        </div>
+        <div style={{ display: "flex", gap: 2, flex: "none", marginRight: -8, marginTop: -2 }}>
+          <button type="button" disabled={pending} onClick={() => { setConfirmingRemove(false); setEditing(true); }} className="btn btn-ghost" style={iconBtn} aria-label={`Edit ${fullName}`} title="Edit">
+            <i className="ph-duotone ph-pencil-simple" />
+          </button>
+          <button type="button" disabled={pending} onClick={() => setConfirmingRemove(true)} className="btn btn-ghost" style={{ ...iconBtn, color: "var(--color-accent-2-700)" }} aria-label={`Remove ${fullName}`} title="Remove">
+            <i className="ph-duotone ph-trash" />
+          </button>
         </div>
       </div>
+
+      {/* Email and phone on one line (wraps on narrow screens) */}
       {(contact.email || contact.phone) && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 14 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", columnGap: 16, rowGap: 3, fontSize: 14, marginTop: -4 }}>
           {contact.email && (
-            <a href={`mailto:${contact.email}`} style={{ color: "var(--accent-700)", display: "flex", alignItems: "center", gap: 6, textDecoration: "none" }}>
-              <i className="ph-duotone ph-envelope-simple" /> {contact.email}
+            <a href={`mailto:${contact.email}`} style={{ color: "var(--accent-700)", display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", minWidth: 0, overflowWrap: "anywhere" }}>
+              <i className="ph-duotone ph-envelope-simple" style={{ flex: "none" }} /> {contact.email}
             </a>
           )}
           {contact.phone && (
-            <a href={`tel:${contact.phone}`} style={{ color: "var(--accent-700)", display: "flex", alignItems: "center", gap: 6, textDecoration: "none" }}>
+            <a href={`tel:${contact.phone}`} style={{ color: "var(--accent-700)", display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", whiteSpace: "nowrap" }}>
               <i className="ph-duotone ph-phone" /> {contact.phone}
             </a>
           )}
         </div>
       )}
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-        <button type="button" disabled={pending} onClick={toggleDm} className="btn btn-ghost" style={{ minHeight: 38, paddingLeft: 0 }}>
-          <i className={`ph-duotone ${contact.isDecisionMaker ? "ph-user-circle-minus" : "ph-user-circle-check"}`} />
-          <span>{contact.isDecisionMaker ? "Unset decision-maker" : "Mark decision-maker"}</span>
-        </button>
-        <button type="button" disabled={pending} onClick={() => setEditing(true)} className="btn btn-ghost" style={{ minHeight: 38 }}>
-          <i className="ph-duotone ph-pencil-simple" /><span>Edit</span>
-        </button>
-        <button type="button" disabled={pending} onClick={remove} className="btn btn-ghost" style={{ minHeight: 38, color: "var(--color-accent-2-700)" }}>
-          <i className="ph-duotone ph-trash" /><span>Remove</span>
-        </button>
-      </div>
+
+      {/* Decision-maker tag: tap to toggle */}
+      <button
+        type="button"
+        disabled={pending}
+        onClick={toggleDm}
+        className={`tag ${contact.isDecisionMaker ? "tag-accent" : "tag-outline"}`}
+        aria-pressed={contact.isDecisionMaker}
+        title={contact.isDecisionMaker ? "Tap to unmark as decision-maker" : "Tap to mark as decision-maker"}
+        style={{
+          alignSelf: "flex-start",
+          // Same 1px border in both states so the tag doesn't change size.
+          border: contact.isDecisionMaker ? "1px solid transparent" : undefined,
+          background: contact.isDecisionMaker ? undefined : "transparent",
+          font: "inherit",
+          fontSize: 11,
+          cursor: pending ? "wait" : "pointer",
+          opacity: pending ? 0.6 : 1,
+        }}
+      >
+        {contact.isDecisionMaker ? "Decision-maker" : "Not decision maker"}
+      </button>
+
+      {/* The trash icon only asks; removal needs a second, deliberate tap. */}
+      {confirmingRemove && (
+        <div
+          role="alertdialog"
+          aria-label={`Remove ${fullName}?`}
+          style={{
+            marginTop: 4, padding: "10px 12px", borderRadius: "var(--radius-md)",
+            background: "var(--color-accent-2-100)", display: "flex", flexDirection: "column", gap: 10,
+          }}
+        >
+          <span style={{ fontSize: 14 }}>Remove {fullName} from this company? This can&rsquo;t be undone.</span>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={remove}
+              className="btn"
+              style={{ minHeight: 40, background: "var(--color-accent-2-700)", color: "#fff", border: "none" }}
+            >
+              <i className="ph-duotone ph-trash" />
+              <span>{pending ? "Removing…" : "Remove contact"}</span>
+            </button>
+            <button type="button" disabled={pending} onClick={() => setConfirmingRemove(false)} className="btn btn-secondary" style={{ minHeight: 40 }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
