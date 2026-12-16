@@ -74,8 +74,9 @@ export function VioProcessor({ distributors }: { distributors: Distributor[] }) 
     <div style={{ display: "flex", flexDirection: "column", gap: 20, maxWidth: 760 }}>
       <p style={{ margin: 0, color: "var(--neutral-700)" }}>
         Upload an Adrian Steel VIO workbook (.xlsx). The worker rolls it up to one record per
-        company and address, maps SIC codes to industries, runs the entity check (lessors,
-        dealers, individuals), then the full pipeline (website + name checks, contacts, address
+        company and address, maps SIC codes to industries, sets aside auto dealers and
+        vehicle leasing companies unless you select those industries, holds individuals and
+        holding companies for the entity check, then the full pipeline (website + name checks, contacts, address
         check) and exports an import-ready file.
       </p>
 
@@ -161,7 +162,7 @@ export function VioProcessor({ distributors }: { distributors: Distributor[] }) 
             </span>
           </Field>
 
-          <Field label={`Industries${picked.size ? ` (${picked.size} selected)` : " (none = include all)"}`}>
+          <Field label={`Industries${picked.size ? ` (${picked.size} selected)` : " (none = all except Auto Dealers and Vehicle Leasing)"}`}>
             <div
               style={{
                 display: "grid",

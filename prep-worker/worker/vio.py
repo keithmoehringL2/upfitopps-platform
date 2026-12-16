@@ -28,8 +28,7 @@ VIO_TABS = {"PICKUPS VIO": "pickup", "VAN VIO": "van"}
 
 # columns we read from a VIO tab (by header name); others ignored
 _NEEDED = {
-    "REG_NAME", "REG_ADDRESS", "CITY", "STATE", "ZIP", "REG_CARRIER_TYPE",
-    "SECONDARY_NAME", "MAKE", "SERIES", "YR_MDL", "FIRST_NAME", "LAST_NAME",
+    "REG_NAME", "REG_ADDRESS", "CITY", "STATE", "ZIP", "MAKE", "SERIES", "YR_MDL", "FIRST_NAME", "LAST_NAME",
     "TITLE", "BUS_PHONE", "SIC4_DESC", "SIC2_DESC", "TOTAL_UNITS",
 }
 
@@ -137,8 +136,6 @@ def roll_up(rows: Iterable[dict]) -> list[dict]:
             "first_name": first,
             "last_name": last,
             "title": title,
-            "reg_carrier_type": most_common([_text(r.get("REG_CARRIER_TYPE")) for r in g]),
-            "secondary_name": most_common([_text(r.get("SECONDARY_NAME")) for r in g]),
             "sic4_desc": most_common([_text(r.get("SIC4_DESC")) for r in g]),
             "sic2_desc": most_common([_text(r.get("SIC2_DESC")) for r in g]),
             "fleet": fleet_text(g),
@@ -152,22 +149,15 @@ def roll_up(rows: Iterable[dict]) -> list[dict]:
 
 # ---------- entity check (VP-4 / M3) ----------
 # Review-only. A flagged record is NEVER removed — it goes to the M3 queue for a
-# human to keep or exclude. Lessor/dealer flags are suppressed when the run
-# includes a dealer/leasing industry (see ENTITY_EXEMPTION_INDUSTRIES).
-
-ENTITY_EXEMPTION_INDUSTRIES = {"Auto Dealers", "Vehicle Leasing & Rental"}
+# human to keep or exclude. Flags: an individual's name, or a holding company /
+# trust. Dealers and fleet lessors are NOT flagged here: they are handled by
+# industry (see DEALER_LEASING_INDUSTRIES in apply_industry_selection). The VIO
+# lienholder (SECONDARY_NAME) and REG_CARRIER_TYPE are not used.
 
 _BUSINESS_SUFFIXES = {"LLC", "L.L.C.", "INC", "INC.", "CORP", "CORP.", "CO", "CO.",
                       "LTD", "LTD.", "LP", "L.P.", "LLP", "PLLC", "PC", "PA"}
 _HOLDING_KW = {"HOLDING", "HOLDINGS"}
 _HOLDING_PHRASES = ("FAMILY TRUST", "LIVING TRUST", "REVOCABLE TRUST", "FAMILY LP")
-# fleet lessors / finance arms, usually in SECONDARY_NAME
-_LESSOR_KW = ("ENTERPRISE", "FORD MOTOR CREDIT", "GM FINANCIAL", "ALLY", "WHEELS INC",
-              "PENSKE", "RYDER", "DONLEN", "LEASEPLAN", "ELEMENT FLEET", "MERCHANTS FLEET",
-              "FLEET MANAGEMENT", "LEASING", "LEASE", "RENT A CAR", "RENTAL")
-# dealership-style registrant names
-_DEALER_KW = ("MOTORS", "AUTO SALES", "AUTO GROUP", "AUTOPLEX", "AUTO MALL",
-              "DEALERSHIP", "CHEVROLET", "CDJR", "FORD LINCOLN", "AUTONATION")
 
 _ALNUM = re.compile(r"[^A-Z0-9 ]")
 
@@ -199,37 +189,20 @@ def looks_like_holding(reg_name: object) -> bool:
     return bool(toks & _HOLDING_KW) or any(p in up for p in _HOLDING_PHRASES)
 
 
-def looks_like_lessor_or_dealer(reg_name: object, secondary_name: object, carrier_type: object) -> bool:
-    if _text(carrier_type).upper() == "DEALER":
-        return True
-    name_up = _text(reg_name).upper()
-    sec_up = _text(secondary_name).upper()
-    if any(k in sec_up for k in _LESSOR_KW) or any(k in name_up for k in _LESSOR_KW):
-        return True
-    return any(k in name_up for k in _DEALER_KW)
-
-
-def classify_entity(company: dict, exemption_active: bool) -> Optional[str]:
-    """Return the M3 entity-check reason, or None to keep as a normal record.
-    exemption_active = the run includes a dealer/leasing industry (VP-4), which
-    suppresses the lessor/dealer flag (but never the person/holding flags)."""
+def classify_entity(company: dict) -> Optional[str]:
+    """Return the M3 entity-check reason, or None to keep as a normal record."""
     if looks_like_person(company.get("reg_name"), company.get("first_name"), company.get("last_name")):
         return "person"
     if looks_like_holding(company.get("reg_name")):
         return "holding_company"
-    if not exemption_active and looks_like_lessor_or_dealer(
-        company.get("reg_name"), company.get("secondary_name"), company.get("reg_carrier_type")
-    ):
-        return "lessor_or_dealer"
     return None
 
 
-def apply_entity_check(companies: list[dict], selected: Optional[set[str]]) -> list[dict]:
+def apply_entity_check(companies: list[dict]) -> list[dict]:
     """Annotate each company with entity_flag (None = normal). Review-only: a
     non-None flag means the record goes to M3, held until a human resolves it."""
-    exemption_active = bool(selected) and bool(set(selected) & ENTITY_EXEMPTION_INDUSTRIES)
     for c in companies:
-        c["entity_flag"] = classify_entity(c, exemption_active)
+        c["entity_flag"] = classify_entity(c)
     return companies
 
 
@@ -353,6 +326,12 @@ def find_unknown_abbreviations(names: Iterable[object], abbrev: dict) -> list[tu
 
 # ---------- industry selection (VP-3) ----------
 
+# Dealers and vehicle lessors register trucks they don't operate. They are only
+# kept when the run explicitly selects one of these industries; otherwise they
+# are set aside like any unselected industry — even when no industry is selected.
+DEALER_LEASING_INDUSTRIES = {"Auto Dealers", "Vehicle Leasing & Rental"}
+
+
 def apply_industry_selection(
     companies: list[dict],
     selected: Optional[set[str]],
@@ -363,13 +342,16 @@ def apply_industry_selection(
       - mapped + (no selection OR in selection) -> status "" (processed)
       - mapped + not in selection               -> "industry not selected" (VP-3 set aside)
       - unmapped SIC                             -> "unmapped" (M2; never dropped)
-    `selected` None/empty means include everything (nothing excluded by default)."""
+    `selected` None/empty means include everything EXCEPT the dealer/leasing
+    industries, which are only kept when explicitly selected."""
     for c in companies:
         industry = cleanup.map_industry(c.get("sic4_desc"), industries, sic_to_industry)
         c["industry"] = industry
         if industry is None:
             c["industry_status"] = "unmapped"
         elif selected and industry not in selected:
+            c["industry_status"] = "industry not selected"
+        elif not selected and industry in DEALER_LEASING_INDUSTRIES:
             c["industry_status"] = "industry not selected"
         else:
             c["industry_status"] = ""

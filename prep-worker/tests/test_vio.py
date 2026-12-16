@@ -63,20 +63,23 @@ check("roll_up vans (van tab)", main["van_count"], 2)
 check("roll_up state normalized", main["state"], "TX")
 check("roll_up phone normalized", main["phone"], "+17135551212")
 check("roll_up contact", (main["first_name"], main["last_name"]), ("JANE", "DOE"))
-check("roll_up carrier type", main["reg_carrier_type"], "PRIVATE")
+check("roll_up ignores carrier type", "reg_carrier_type" in main, False)
 
 # ---- industry selection (VP-3) ----
-inds = {"Plumbing", "HVAC", "Dealerships"}
-sic = {"PLUMBING": "Plumbing", "MOTOR VEHICLE DEALERS-USED ONLY": "Dealerships"}
+inds = {"Plumbing", "HVAC", "Auto Dealers", "Vehicle Leasing & Rental"}
+sic = {"PLUMBING": "Plumbing", "MOTOR VEHICLE DEALERS-USED ONLY": "Auto Dealers",
+       "TRUCK RENTAL & LEASING": "Vehicle Leasing & Rental"}
 comps = [
     {"sic4_desc": "PLUMBING", "total_vehicles": 5},
     {"sic4_desc": "MOTOR VEHICLE DEALERS-USED ONLY", "total_vehicles": 2},
     {"sic4_desc": "MEDICAL EQUIPMENT RENTAL & LEASING", "total_vehicles": 1},
+    {"sic4_desc": "TRUCK RENTAL & LEASING", "total_vehicles": 9},
 ]
-# no selection -> everything processed, unmapped flagged
+# no selection -> everything processed EXCEPT dealers/lessors; unmapped flagged
 vio.apply_industry_selection(comps, None, inds, sic)
 check("sel none: plumbing processed", comps[0]["industry_status"], "")
-check("sel none: dealership processed", comps[1]["industry_status"], "")
+check("sel none: dealer set aside", comps[1]["industry_status"], "industry not selected")
+check("sel none: lessor set aside", comps[3]["industry_status"], "industry not selected")
 check("sel none: unmapped flagged", comps[2]["industry_status"], "unmapped")
 check("sel none: unmapped industry is None", comps[2]["industry"], None)
 # select Plumbing only -> dealership set aside, unmapped still flagged (never dropped)
@@ -84,6 +87,12 @@ vio.apply_industry_selection(comps, {"Plumbing"}, inds, sic)
 check("sel plumbing: plumbing kept", comps[0]["industry_status"], "")
 check("sel plumbing: dealership set aside", comps[1]["industry_status"], "industry not selected")
 check("sel plumbing: unmapped still flagged", comps[2]["industry_status"], "unmapped")
+# dealers/lessors kept only when their industry is selected
+vio.apply_industry_selection(comps, {"Plumbing", "Auto Dealers"}, inds, sic)
+check("sel dealers: dealer kept", comps[1]["industry_status"], "")
+check("sel dealers: lessor still set aside", comps[3]["industry_status"], "industry not selected")
+vio.apply_industry_selection(comps, {"Vehicle Leasing & Rental"}, inds, sic)
+check("sel leasing: lessor kept", comps[3]["industry_status"], "")
 summary = vio.unmapped_sic_summary(comps)
 check("unmapped summary one row", len(summary), 1)
 check("unmapped summary desc", summary[0]["sic4_desc"], "MEDICAL EQUIPMENT RENTAL & LEASING")
@@ -102,38 +111,18 @@ check("person: no contact fields",
 check("holding: holdings", vio.looks_like_holding("SMITH HOLDINGS"), True)
 check("holding: family trust", vio.looks_like_holding("THE SMITH FAMILY TRUST"), True)
 check("holding: normal business no", vio.looks_like_holding("ACME PLUMBING"), False)
-check("lessor: carrier DEALER",
-      vio.looks_like_lessor_or_dealer("1 10 MOTORS", "", "DEALER"), True)
-check("lessor: enterprise in secondary",
-      vio.looks_like_lessor_or_dealer("ACME LLC", "ENTERPRISE FLEET MANAGEMENT", "PRIVATE"), True)
-check("lessor: normal private no",
-      vio.looks_like_lessor_or_dealer("ACME PLUMBING", "NAME NOT AVAILABLE", "PRIVATE"), False)
 
-# classify_entity + exemption
-# reg_name IS the person's name AND carrier is DEALER -> person wins over dealer
-person_at_dealer = {"reg_name": "DANNY ZALEWSKI", "first_name": "DANNY", "last_name": "ZALEWSKI",
-                    "secondary_name": "", "reg_carrier_type": "DEALER"}
-check("classify: person takes priority", vio.classify_entity(person_at_dealer, False), "person")
-# a dealership name with a contact person is NOT a person registration -> dealer
-dealer_with_contact = {"reg_name": "1 10 MOTORS", "first_name": "DANNY", "last_name": "ZALEWSKI",
-                       "secondary_name": "", "reg_carrier_type": "DEALER"}
-check("classify: dealer w/ contact is dealer not person",
-      vio.classify_entity(dealer_with_contact, False), "lessor_or_dealer")
-pure_dealer = {"reg_name": "1 10 MOTORS", "first_name": "", "last_name": "",
-               "secondary_name": "", "reg_carrier_type": "DEALER"}
-check("classify: dealer flagged when not exempt", vio.classify_entity(pure_dealer, False), "lessor_or_dealer")
-check("classify: dealer kept when exempt", vio.classify_entity(pure_dealer, True), None)
-normal = {"reg_name": "ACME PLUMBING LLC", "first_name": "", "last_name": "",
-          "secondary_name": "NAME NOT AVAILABLE", "reg_carrier_type": "PRIVATE"}
-check("classify: normal business not flagged", vio.classify_entity(normal, False), None)
-
-# apply_entity_check exemption is driven by selected industries
-ents = [dict(pure_dealer)]
-vio.apply_entity_check(ents, {"Plumbing"})
-check("apply: dealer flagged (plumbing-only run)", ents[0]["entity_flag"], "lessor_or_dealer")
-ents = [dict(pure_dealer)]
-vio.apply_entity_check(ents, {"Plumbing", "Auto Dealers"})
-check("apply: dealer kept (auto dealers selected)", ents[0]["entity_flag"], None)
+# classify_entity: person / holding only — lender name and carrier type ignored
+person = {"reg_name": "DANNY ZALEWSKI", "first_name": "DANNY", "last_name": "ZALEWSKI"}
+check("classify: person", vio.classify_entity(person), "person")
+check("classify: holding", vio.classify_entity({"reg_name": "SMITH HOLDINGS LLC"}), "holding_company")
+financed = {"reg_name": "JOE OCHOA ROOFING", "first_name": "", "last_name": "",
+            "secondary_name": "FORD MOTOR CREDIT", "reg_carrier_type": "DEALER"}
+check("classify: financed truck not flagged", vio.classify_entity(financed), None)
+check("classify: 'Enterprises' not flagged", vio.classify_entity({"reg_name": "GIFFORD ENTERPRISES"}), None)
+ents = [dict(financed), dict(person)]
+vio.apply_entity_check(ents)
+check("apply: flags", [e["entity_flag"] for e in ents], [None, "person"])
 
 # ---- VIO names (VP-6) ----
 ABBR = {"plmg": "plumbing", "elec": "electric", "htg": "heating", "elge": "electric"}

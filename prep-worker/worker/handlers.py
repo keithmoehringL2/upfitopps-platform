@@ -1001,7 +1001,7 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
             in_review = any(i in review_idx for i in cluster)
             # VIO entity check (VP-4/M3): hold a company whose record is flagged a
-            # person/holding/lessor/dealer for review — never removed automatically.
+            # person/holding company for review — never removed automatically.
             entity = next((m["_row"]["entity_flag"] for m in members if m["_row"].get("entity_flag")), None)
             held = in_review or bool(entity)
             hold_reason = "match_review" if in_review else ("entity_check" if entity else None)
@@ -1386,11 +1386,11 @@ def vio_ingest(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     companies = vio.roll_up(vio.read_vio_rows(io.BytesIO(data)))
     vio.apply_industry_selection(companies, selected, industries, sic_map)
-    vio.apply_entity_check(companies, selected)
+    vio.apply_entity_check(companies)
 
     set_aside = 0
     inserted = 0
-    flags: dict[str, list[str]] = {"person": [], "holding_company": [], "lessor_or_dealer": []}
+    flags: dict[str, list[str]] = {"person": [], "holding_company": []}
     unmapped: Counter = Counter()
 
     with conn.transaction():
