@@ -283,8 +283,17 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     });
   }, [distId, tool]);
 
+  // A run still processing has review items flagged before its companies are
+  // built, so their cards would be empty and resolving them would change nothing.
+  const isProcessing = (id: string) => {
+    const st = runs.find((r) => r.id === id)?.status;
+    return st === "pending" || st === "running";
+  };
+  const selectedProcessing = runId ? isProcessing(runId) : false;
+
   function loadItems(id: string) {
     setRunId(id); setMsg(null); setTypeFilter("");
+    if (isProcessing(id)) { setItems([]); return; }
     start(async () => {
       await ensureContactSpotCheckAction(id); // M5: top 10% by priority with contacts
       setItems(await listReviewItemsAction(id));
@@ -408,7 +417,12 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       {pending && <div style={{ fontSize: 13, color: "var(--neutral-700)" }}>Loading…</div>}
       {msg && <div style={{ fontSize: 13, color: "var(--accent-700)" }}>{msg}</div>}
 
-      {runId && !pending && items.length === 0 && (
+      {selectedProcessing && (
+        <div style={{ fontSize: 14, color: "var(--neutral-700)" }}>
+          This run is still processing. Its review items open once it reaches review — check Runs &amp; export for progress.
+        </div>
+      )}
+      {runId && !selectedProcessing && !pending && items.length === 0 && (
         <div style={{ fontSize: 14, color: "var(--neutral-700)" }}>No open review items for this run. 🎉</div>
       )}
       {runId && !pending && items.length > 0 && shown.length === 0 && (
