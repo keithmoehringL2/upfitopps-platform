@@ -1,5 +1,6 @@
 "use client";
 
+import { US_STATES } from "@/lib/prep/us-states";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
 import { createVioRunAction, listIndustriesAction } from "@/lib/prep/actions";
@@ -31,14 +32,16 @@ export function VioProcessor({ distributors }: { distributors: Distributor[] }) 
   const [industries, setIndustries] = useState<string[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [file, setFile] = useState<File | null>(null);
+  const [state1, setState1] = useState("");
+  const [state2, setState2] = useState("");
 
   useEffect(() => {
     listIndustriesAction().then(setIndustries).catch(() => setIndustries([]));
   }, []);
 
   const canStart = useMemo(
-    () => !!distributorId && !!file && file.name.toLowerCase().endsWith(".xlsx"),
-    [distributorId, file],
+    () => !!distributorId && !!state1 && !!file && file.name.toLowerCase().endsWith(".xlsx"),
+    [distributorId, state1, file],
   );
 
   function toggle(name: string) {
@@ -60,6 +63,7 @@ export function VioProcessor({ distributors }: { distributors: Distributor[] }) 
       fd.append("distributorId", distributorId);
       fd.append("name", runName);
       fd.append("industries", JSON.stringify([...picked]));
+      fd.append("states", JSON.stringify([state1, state2].filter(Boolean)));
       const res = await createVioRunAction(fd);
       if ("error" in res) return setError(res.error);
       setResult(res.runId);
@@ -121,6 +125,26 @@ export function VioProcessor({ distributors }: { distributors: Distributor[] }) 
             />
             <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>
               A label to tell this run apart from others (optional).
+            </span>
+          </Field>
+
+          <Field label="State(s) being researched">
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <select className="input" style={{ ...whiteField, flex: "1 1 200px" }} value={state1} onChange={(e) => setState1(e.target.value)}>
+                <option value="">Select a state…</option>
+                {US_STATES.map(([code, label]) => (
+                  <option key={code} value={code}>{label}</option>
+                ))}
+              </select>
+              <select className="input" style={{ ...whiteField, flex: "1 1 200px" }} value={state2} onChange={(e) => setState2(e.target.value)}>
+                <option value="">Second state (optional)</option>
+                {US_STATES.filter(([code]) => code !== state1).map(([code, label]) => (
+                  <option key={code} value={code}>{label}</option>
+                ))}
+              </select>
+            </div>
+            <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>
+              Google listings outside these states are never used, so a same-named business elsewhere can&rsquo;t be matched.
             </span>
           </Field>
 

@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, client, contacts, crawl, export, matching, namecheck, priority, search, sitecontact, vio
+from . import cleanup, client, contacts, crawl, export, matching, namecheck, priority, region, search, sitecontact, vio
 from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
 from .adapters.ai import STRONG_AI_MODEL
 from .adapters.base import AddressQuery, AiRequest
@@ -147,17 +147,29 @@ def address_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     return processed
 
 
-def _places_search_best(places, name: str, phone: str, city: str, state: str):
-    """SH-8 query order: name + phone, then name + city/state. Never address alone."""
+def _run_target_states(conn: psycopg.Connection, run_id: Any) -> set[str]:
+    row = conn.execute("SELECT target_states FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    return region.target_states(row["target_states"] if row else None)
+
+
+def _places_search_best(places, name: str, phone: str, city: str, state: str, allowed: Optional[set[str]] = None):
+    """SH-8 query order: name + phone, then name + city/state. Never address alone.
+    Takes the first hit inside the allowed states (see worker.region); a hit in
+    another state is skipped, never used."""
+    allowed = allowed or set()
+
+    def first_in_region(hits):
+        return next((h for h in hits if region.in_region(h.formatted_address, allowed)), None)
+
     if phone:
-        hits = places.search_text(f"{name} {phone}")
-        if hits:
-            return hits[0]
+        hit = first_in_region(places.search_text(f"{name} {phone}"))
+        if hit:
+            return hit
     parts = [p for p in (name, city, state) if p]
     if len(parts) >= 2:  # need at least name + city; name alone is too broad
-        hits = places.search_text(", ".join(parts))
-        if hits:
-            return hits[0]
+        hit = first_in_region(places.search_text(", ".join(parts)))
+        if hit:
+            return hit
     return None
 
 
@@ -170,6 +182,7 @@ def places_lookup(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     payload = job.get("payload") or {}
     run_id = payload.get("run_id") or job.get("run_id")
     places = get_places()
+    run_states = _run_target_states(conn, run_id)
 
     rows = conn.execute(
         "SELECT id, name, phone, city, state, place_id FROM prep_source_records WHERE run_id=%s",
@@ -185,7 +198,8 @@ def places_lookup(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             if not name:
                 continue
             res = _places_search_best(
-                places, name, (r["phone"] or "").strip(), (r["city"] or "").strip(), (r["state"] or "").strip()
+                places, name, (r["phone"] or "").strip(), (r["city"] or "").strip(), (r["state"] or "").strip(),
+                region.allowed_states(run_states, r["state"]),
             )
             if res is None:
                 continue
@@ -218,6 +232,7 @@ def website_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     payload = job.get("payload") or {}
     run_id = payload.get("run_id") or job.get("run_id")
     places = get_places()
+    run_states = _run_target_states(conn, run_id)
 
     rows = conn.execute(
         "SELECT id, name, city, state, website FROM prep_source_records WHERE run_id=%s",
@@ -234,8 +249,9 @@ def website_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 if name:
                     parts = [p for p in (name, (r["city"] or "").strip(), (r["state"] or "").strip()) if p]
                     if len(parts) >= 2:
+                        allowed = region.allowed_states(run_states, r["state"])
                         for h in places.search_text(", ".join(parts)):
-                            if h.website:
+                            if h.website and region.in_region(h.formatted_address, allowed):
                                 candidates.append(h.website)
                         chosen = cleanup.pick_website(candidates)
             if chosen:
@@ -1555,6 +1571,7 @@ def client_places(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     abbrev = _load_abbrev(conn, sv_id)
     type_map = _place_type_industries(conn, sv_id)
     places = get_places()
+    run_states = _run_target_states(conn, run_id)
 
     rows = conn.execute(
         "SELECT id, name, street, unit, city, state, zip5, phone, website, industry, place_id, secondary_values "
@@ -1568,7 +1585,8 @@ def client_places(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             if r["place_id"] or not name:
                 continue
             res = _places_search_best(
-                places, name, (r["phone"] or "").strip(), (r["city"] or "").strip(), (r["state"] or "").strip()
+                places, name, (r["phone"] or "").strip(), (r["city"] or "").strip(), (r["state"] or "").strip(),
+                region.allowed_states(run_states, r["state"]),
             )
             if res is None:
                 continue

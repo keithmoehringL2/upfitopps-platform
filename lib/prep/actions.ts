@@ -10,6 +10,7 @@
 // Nothing here runs until the prep DB is provisioned and migrated
 // (PREP_DATABASE_URL + npm run db:migrate:prep); getPrepDb() throws otherwise.
 
+import { parseTargetStates } from "./us-states";
 import { and, desc, eq } from "drizzle-orm";
 
 import { getAuthContext, getCurrentUser } from "@/lib/auth/dal";
@@ -171,7 +172,15 @@ export async function createVioRunAction(
   } catch {
     industries = [];
   }
+  let rawStates: unknown = [];
+  try {
+    rawStates = JSON.parse(String(formData.get("states") ?? "[]"));
+  } catch {
+    rawStates = [];
+  }
+  const targetStates = parseTargetStates(rawStates);
   if (!distributorId) return { error: "no_distributor" };
+  if (typeof targetStates === "string") return { error: targetStates };
   if (!(file instanceof File)) return { error: "no_file" };
   if (!file.name.toLowerCase().endsWith(".xlsx")) return { error: "not_xlsx" };
 
@@ -192,6 +201,7 @@ export async function createVioRunAction(
       name: name.trim() || null,
       status: "pending",
       selectedIndustries: industries,
+      targetStates,
       settingsVersionId: sv?.id ?? null,
       startedBy: me?.id ?? null,
       startedAt: new Date(),
