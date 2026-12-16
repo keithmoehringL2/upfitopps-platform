@@ -7,7 +7,6 @@ import { data } from "@/lib/db/gateway";
 import type { SlugState } from "@/lib/db/gateway";
 import type { ImportDecisions } from "@/lib/import/engine";
 import { createPasswordSetupToken } from "@/lib/auth/password-setup";
-import { createRepLoginToken } from "@/lib/auth/rep-token";
 import { apexBaseUrl, portalBaseUrl, tenantBaseUrl } from "@/lib/tenancy/resolve";
 import { sendEmail, fromAddress } from "@/lib/email/client";
 
@@ -307,10 +306,10 @@ export async function setAssignmentRepAction(
 /** Mint a password-setup link for a manufacturer portal user (lands on the
  *  portal subdomain). The admin copies/sends it. */
 /**
- * Issue a fresh access link for a distributor manager or rep. Managers get a
- * password-setup link on the apex host; reps get a passwordless magic sign-in
- * link on their distributor's subdomain. The admin copies/sends it — useful
- * after changing an email, or when an onboarding email didn't arrive.
+ * Issue a set-password link for a distributor manager or rep (first-time setup
+ * or a reset). Managers' links land on the apex host; reps' land on their
+ * distributor's subdomain, so the session cookie set on submit applies where
+ * the rep app runs. The admin copies/sends it.
  */
 export async function distributorUserLinkAction(
   userId: string,
@@ -324,9 +323,8 @@ export async function distributorUserLinkAction(
       const token = await createPasswordSetupToken(userId);
       return { ok: true, kind: "manager", link: `${apexBaseUrl()}/set-password?token=${token}` };
     }
-    const token = await createRepLoginToken(userId);
-    const link = `${tenantBaseUrl(u.slug)}/rep/auth?token=${token}&next=${encodeURIComponent("/rep")}`;
-    return { ok: true, kind: "rep", link };
+    const token = await createPasswordSetupToken(userId);
+    return { ok: true, kind: "rep", link: `${tenantBaseUrl(u.slug)}/set-password?token=${token}` };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not create the link." };
   }

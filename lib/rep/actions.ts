@@ -2,17 +2,10 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
-import { eq } from "drizzle-orm";
-import { getDb } from "@/lib/db/client";
-import { user as userTable } from "@/lib/db/schema";
-import { createRepLoginToken } from "@/lib/auth/rep-token";
 import { deleteSession } from "@/lib/auth/session";
 import { getAuthContext } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import { isOutcome } from "@/lib/rep/outcomes";
-
-const IS_DEV = process.env.NODE_ENV !== "production";
 
 /**
  * Who may work a company record (log outcomes, notes, contacts, opportunities).
@@ -21,50 +14,6 @@ const IS_DEV = process.env.NODE_ENV !== "production";
  */
 function canWorkCompanies(ctx: { role: string }): boolean {
   return ctx.role === "rep" || ctx.role === "manager";
-}
-
-export type RepLinkState = { error?: string; sent?: boolean; devLink?: string };
-
-/**
- * Passwordless rep login. In production this would email the magic link and
- * always return a generic "sent" message (no account enumeration). In dev, with
- * no mail provider wired up, it surfaces the link right on the page so you can
- * click through — the real token flow, minus the email hop.
- */
-export async function requestRepLink(
-  _prev: RepLinkState | undefined,
-  formData: FormData,
-): Promise<RepLinkState> {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  if (!email) return { error: "Enter your email." };
-
-  const rows = await getDb()
-    .select()
-    .from(userTable)
-    .where(eq(userTable.email, email))
-    .limit(1);
-  const u = rows[0];
-  const isActiveRep = u && u.role === "rep" && u.status === "active";
-
-  if (isActiveRep) {
-    const token = await createRepLoginToken(u.id);
-    const h = await headers();
-    const host =
-      h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-    const proto = h.get("x-forwarded-proto") ?? (IS_DEV ? "http" : "https");
-    const link = `${proto}://${host}/rep/auth?token=${token}`;
-    console.log(`[rep-login] magic link for ${email}: ${link}`);
-    // In production: await sendRepLoginEmail(email, link); then fall through.
-    return IS_DEV ? { sent: true, devLink: link } : { sent: true };
-  }
-
-  // Unknown or non-rep address. Dev gets a helpful hint; prod stays generic.
-  if (IS_DEV) {
-    return {
-      error: "No active rep with that email. Try rep1@truckcolors.test.",
-    };
-  }
-  return { sent: true };
 }
 
 export type LogState = { error?: string; ok?: boolean; toast?: string };
@@ -134,7 +83,7 @@ export async function logOutcome(
 
 export async function repLogout(): Promise<void> {
   await deleteSession();
-  redirect("/rep/login");
+  redirect("/login");
 }
 
 /** Leaderboard for the Leaders panel — re-fetched client-side on period change. */

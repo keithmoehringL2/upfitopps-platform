@@ -39,14 +39,11 @@ export default async function TenantHome({
           <BrandMark height={40} />
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <h1 style={{ margin: 0, fontSize: 34, fontWeight: 600, lineHeight: 1.15 }}>{distributor.name}</h1>
-            <p style={{ margin: 0, fontSize: 15, color: "var(--neutral-700)" }}>Choose how you&rsquo;d like to sign in.</p>
+            <p style={{ margin: 0, fontSize: 15, color: "var(--neutral-700)" }}>Managers and sales reps sign in here.</p>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 12, width: "100%" }}>
             <Link href="/login" className="btn btn-primary" style={{ minHeight: 54, fontSize: 17 }}>
-              <i className="ph-duotone ph-briefcase" style={{ fontSize: 20 }} /><span>Manager login</span>
-            </Link>
-            <Link href="/rep/login" className="btn btn-secondary" style={{ minHeight: 54, fontSize: 17 }}>
-              <i className="ph-duotone ph-steering-wheel" style={{ fontSize: 20 }} /><span>Rep login</span>
+              <i className="ph-duotone ph-sign-in" style={{ fontSize: 20 }} /><span>Sign in</span>
             </Link>
           </div>
         </div>

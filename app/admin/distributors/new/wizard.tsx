@@ -346,7 +346,7 @@ export function StepUsers({ mgr, setMgr, reps, setReps }: {
   const setRep = (i: number, patch: Partial<RepDraft>) => setReps((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
     <div style={{ maxWidth: 720, display: "flex", flexDirection: "column", gap: 24 }}>
-      <div><h3 style={H3}>Users</h3><p style={HELP}>The manager signs in with their email and a password. Reps are passwordless and sign in from their daily email.</p></div>
+      <div><h3 style={H3}>Users</h3><p style={HELP}>The manager signs in with their email and a password. Reps sign in the same way: after you create the distributor, get each rep a set-password link from its Users tab.</p></div>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <h4 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Distributor manager</h4>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>

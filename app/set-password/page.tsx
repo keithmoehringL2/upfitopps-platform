@@ -1,7 +1,8 @@
 import { SetPasswordForm } from "./set-password-form";
 import { BrandMark } from "@/app/brand-mark";
 
-// Manager password setup / reset (apex). Reached from the emailed setup link
+// Password setup / reset for managers (apex), reps (their distributor
+// subdomain) and manufacturer users (portal). Reached from the emailed setup link
 // (?token=...). The token is validated on submit, not here, so an invalid link
 // still renders the form and shows a clear error on attempt.
 export default async function SetPasswordPage({

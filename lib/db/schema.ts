@@ -152,7 +152,7 @@ export const user = pgTable(
     distributorId: uuid("distributor_id").references(() => distributor.id),
     // null for L2 admins and distributor users
     manufacturerId: uuid("manufacturer_id").references(() => manufacturer.id),
-    // reps have no password (passwordless email flow)
+    // reps and managers set a password from an emailed setup link; null until then
     passwordHash: text("password_hash"),
     status: accountStatusEnum("status").notNull().default("active"),
     dailyTarget: integer("daily_target"),

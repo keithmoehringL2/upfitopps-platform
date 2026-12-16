@@ -8,8 +8,10 @@ import { hashPassword, verifyPassword } from "./password";
 import { createSession, deleteSession } from "./session";
 import { consumePasswordSetupToken } from "./password-setup";
 
-// Manager password login. Reps are passwordless (separate flow) and
-// manufacturers use their own portal, so only managers authenticate here.
+// Distributor password login: managers and sales reps both sign in here, on
+// the apex or on their distributor's subdomain. (Reps can also still arrive
+// signed in through the magic links in their daily emails.) Manufacturers and
+// L2 admins use their own portals.
 export async function login(
   _prev: { error?: string } | undefined,
   formData: FormData,
@@ -31,7 +33,7 @@ export async function login(
     .limit(1);
   const u = rows[0];
 
-  if (!u || u.role !== "manager" || !u.passwordHash || u.status !== "active") {
+  if (!u || (u.role !== "manager" && u.role !== "rep") || !u.passwordHash || u.status !== "active") {
     return fail;
   }
   if (!(await verifyPassword(password, u.passwordHash))) {
@@ -39,7 +41,7 @@ export async function login(
   }
 
   await createSession(u.id);
-  redirect("/manager");
+  redirect(u.role === "rep" ? "/rep" : "/manager");
 }
 
 export async function logout(): Promise<void> {
@@ -154,6 +156,7 @@ export async function setPassword(
 
   await createSession(userId);
   // The set-password page is served on the user's own host (apex for managers,
-  // portal.<root> for manufacturers), so these land in the right app.
-  redirect(u?.role === "manager" ? "/manager" : "/");
+  // the distributor subdomain for reps, portal.<root> for manufacturers), so
+  // these land in the right app.
+  redirect(u?.role === "manager" ? "/manager" : u?.role === "rep" ? "/rep" : "/");
 }

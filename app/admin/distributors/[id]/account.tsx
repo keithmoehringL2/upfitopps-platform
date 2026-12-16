@@ -371,6 +371,7 @@ function UsersEditor({ mgr, setMgr, reps, setReps, managerId }: {
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <h4 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Sales reps</h4>
+        <span style={{ fontSize: 12, color: "var(--neutral-700)" }}>Reps sign in with a password. Save any new rep first, then copy their set-password link to them. It expires in 24 hours.</span>
         {visible.map(({ r, i }) => (
           <div key={r.id ?? `new-${i}`} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr 110px 40px", gap: 10, alignItems: "center" }}>
@@ -379,7 +380,7 @@ function UsersEditor({ mgr, setMgr, reps, setReps, managerId }: {
               <input className="input" type="number" min={1} value={r.target} onChange={(e) => setRep(i, { target: Math.max(1, parseInt(e.target.value) || 1) })} style={{ minHeight: 42, textAlign: "right" }} />
               <button type="button" className="btn btn-ghost" aria-label="Remove rep" title="Remove" onClick={() => removeRep(i)} style={{ color: "var(--color-accent-2-700, #aa0b56)" }}><i className="ph-duotone ph-trash" /></button>
             </div>
-            {r.id && <SetupLinkButton userId={r.id} label="Get sign-in link" />}
+            {r.id && <SetupLinkButton userId={r.id} label="Get set-password link" />}
           </div>
         ))}
         {visible.length === 0 && <p style={{ fontSize: 14, color: "var(--neutral-700)" }}>No active reps.</p>}

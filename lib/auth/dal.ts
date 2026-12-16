@@ -28,11 +28,11 @@ export async function requireRole(...roles: Role[]): Promise<AuthContext> {
   return ctx;
 }
 
-/** Require a signed-in rep, or redirect to the rep's own passwordless sign-in. */
+/** Require a signed-in rep, or redirect to /login. */
 export async function requireRep(): Promise<AuthContext> {
   const ctx = await getAuthContext();
   if (!ctx || ctx.role !== "rep") {
-    redirect("/rep/login");
+    redirect("/login");
   }
   return ctx;
 }
