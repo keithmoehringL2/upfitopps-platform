@@ -7,6 +7,7 @@ import os
 from typing import Optional
 
 from .base import PlaceResult, PlacesProvider
+from .http_retry import call_with_retry
 
 
 class StubPlaces:
@@ -106,17 +107,24 @@ class GooglePlaces:
             body["locationBias"] = {
                 "circle": {"center": {"latitude": lat, "longitude": lng}, "radius": float(radius_m or 50000)}
             }
-        resp = httpx.post(self._SEARCH_URL, headers=self._headers(self._FIELDS), json=body, timeout=20.0)
-        resp.raise_for_status()
-        return [self._to_result(p) for p in resp.json().get("places", [])]
+        def _do():
+            resp = httpx.post(self._SEARCH_URL, headers=self._headers(self._FIELDS), json=body, timeout=20.0)
+            resp.raise_for_status()
+            return resp.json()
+
+        data = call_with_retry(_do, "places search")
+        return [self._to_result(p) for p in data.get("places", [])]
 
     def get_details(self, place_id: str) -> Optional[PlaceResult]:
         import httpx  # lazy
 
         fields = self._FIELDS.replace("places.", "")
-        resp = httpx.get(self._DETAILS_URL + place_id, headers=self._headers(fields), timeout=20.0)
-        resp.raise_for_status()
-        return self._to_result(resp.json())
+        def _do():
+            resp = httpx.get(self._DETAILS_URL + place_id, headers=self._headers(fields), timeout=20.0)
+            resp.raise_for_status()
+            return resp.json()
+
+        return self._to_result(call_with_retry(_do, "places details"))
 
 
 def _assert_impl() -> None:

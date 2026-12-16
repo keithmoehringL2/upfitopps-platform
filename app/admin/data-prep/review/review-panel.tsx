@@ -462,6 +462,8 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
                 ? "Unknown abbreviations — add real ones to the name-words table"
                 : kind === "unmapped_sic"
                 ? "Unmapped SIC codes — add a mapping so these records get an industry"
+                : kind === "unmapped_industry"
+                ? "Unmapped industry labels — not on L2's industry list; add a mapping or fix the client file"
                 : (QUEUE_LABELS.M2);
               return (
                 <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>

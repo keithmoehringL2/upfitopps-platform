@@ -17,6 +17,7 @@ import { getDb } from "@/lib/db/client";
 import { getPrepDb } from "@/lib/db/prep-client";
 import { user } from "@/lib/db/schema";
 import {
+  prepContacts,
   prepIndustries,
   prepJobs,
   prepMappingTemplates,
@@ -24,7 +25,9 @@ import {
   prepRuns,
   prepSettingsVersions,
   prepSourceFiles,
+  prepSourceRecords,
 } from "@/lib/db/prep-schema";
+import { toClientRecords } from "@/lib/prep/client-ingest";
 import { parseCsv } from "@/lib/import/csv";
 import {
   applyMapping,
@@ -152,21 +155,27 @@ export async function createLocalSearchRunAction(
   return { runId: run.id };
 }
 
-export type VioRunInput = {
-  distributorId: string;
-  name?: string;
-  industries: string[]; // selected industries (checkbox list); [] = include all
-  filename: string;
-  contentBase64: string; // raw .xlsx bytes, base64 (worker rolls it up)
-};
-
+// The VIO workbook is uploaded via FormData (multipart), not as a base64 string
+// argument — a ~10 MB JSON-serialized arg breaks the Server Action request parser.
 export async function createVioRunAction(
-  input: VioRunInput,
+  formData: FormData,
 ): Promise<{ runId: string } | { error: string }> {
   if (!(await requireL2())) return { error: "not_authorized" };
-  if (!input.distributorId) return { error: "no_distributor" };
-  if (!input.filename?.toLowerCase().endsWith(".xlsx")) return { error: "not_xlsx" };
-  if (!input.contentBase64) return { error: "no_file" };
+  const distributorId = String(formData.get("distributorId") ?? "");
+  const name = String(formData.get("name") ?? "");
+  const file = formData.get("file");
+  let industries: string[] = [];
+  try {
+    const raw = JSON.parse(String(formData.get("industries") ?? "[]"));
+    if (Array.isArray(raw)) industries = raw.map(String);
+  } catch {
+    industries = [];
+  }
+  if (!distributorId) return { error: "no_distributor" };
+  if (!(file instanceof File)) return { error: "no_file" };
+  if (!file.name.toLowerCase().endsWith(".xlsx")) return { error: "not_xlsx" };
+
+  const contentBase64 = Buffer.from(await file.arrayBuffer()).toString("base64");
   const me = await getCurrentUser();
   const prep = getPrepDb();
   const [sv] = await prep
@@ -178,11 +187,11 @@ export async function createVioRunAction(
   const [run] = await prep
     .insert(prepRuns)
     .values({
-      distributorId: input.distributorId,
+      distributorId,
       tool: "vio",
-      name: input.name?.trim() || null,
+      name: name.trim() || null,
       status: "pending",
-      selectedIndustries: input.industries,
+      selectedIndustries: industries,
       settingsVersionId: sv?.id ?? null,
       startedBy: me?.id ?? null,
       startedAt: new Date(),
@@ -191,10 +200,10 @@ export async function createVioRunAction(
 
   await prep.insert(prepSourceFiles).values({
     runId: run.id,
-    distributorId: input.distributorId,
+    distributorId,
     kind: "vio",
-    content: input.contentBase64,
-    filename: input.filename,
+    content: contentBase64,
+    filename: file.name,
   });
 
   await prep.insert(prepJobs).values({
@@ -379,4 +388,150 @@ export async function previewSourceMappingAction(input: {
       prospects: canonical.filter((c) => c.status === "prospect").length,
     },
   };
+}
+
+// ── Client data processor (CP) ───────────────────────────────────────────────
+
+/**
+ * Upload a client file: create the client run and store the file's rows (SH-1).
+ * Multipart FormData (distributorId, name, file) rather than a string argument,
+ * so a large CSV doesn't hit the Server Action argument limit.
+ */
+export async function uploadClientFileAction(
+  formData: FormData,
+): Promise<(UploadResult & { runId: string }) | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  const distributorId = String(formData.get("distributorId") ?? "");
+  const name = String(formData.get("name") ?? "");
+  const file = formData.get("file");
+  if (!distributorId) return { error: "Select a distributor." };
+  if (!(file instanceof File)) return { error: "Choose a CSV file." };
+  if (!file.name.toLowerCase().endsWith(".csv")) {
+    return { error: "Upload a CSV file (save an Excel workbook as CSV first)." };
+  }
+  const csvText = await file.text();
+
+  const run = await createClientRunAction(distributorId, name);
+  if ("error" in run) return run;
+  const res = await uploadSourceFileAction({
+    runId: run.runId,
+    distributorId,
+    kind: "client",
+    filename: file.name,
+    csvText,
+  });
+  if ("error" in res) return res;
+  return { ...res, runId: run.runId };
+}
+
+export interface ClientStartResult {
+  runId: string;
+  records: number;
+  contacts: number;
+  skipped: { rowNumber: number; reason: string }[];
+}
+
+/**
+ * Confirm the mapping and start the client run: apply the mapping to every row,
+ * write one staging record per row (client values, status + owner from the file
+ * only — CP-2/CP-3) plus its source contact, then enqueue the `client` worker job
+ * (clean-up, address check, Places, website, contacts, fill blanks, dedupe,
+ * priority, export). Refused while any row still has a preview issue.
+ */
+export async function startClientRunAction(input: {
+  runId: string;
+  sourceFileId: string;
+  distributorId: string;
+  spec: MappingSpec;
+}): Promise<ClientStartResult | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  const validation = validateMapping(input.spec.columnMap);
+  if (!validation.ok) return { error: `Map required fields: ${validation.missing.join(", ")}` };
+
+  const prep = getPrepDb();
+  const [run] = await prep.select().from(prepRuns).where(eq(prepRuns.id, input.runId));
+  if (!run || run.tool !== "client" || run.distributorId !== input.distributorId) return { error: "run_not_found" };
+  const [queued] = await prep.select({ id: prepJobs.id }).from(prepJobs).where(eq(prepJobs.runId, run.id)).limit(1);
+  if (queued || run.status !== "pending") return { error: "This run has already been started." };
+
+  const [sf] = await prep.select().from(prepSourceFiles).where(eq(prepSourceFiles.id, input.sourceFileId));
+  if (!sf || sf.runId !== run.id) return { error: "source_file_not_found" };
+  const headers = (sf.headers ?? []) as string[];
+  const raw = await prep
+    .select({ data: prepRawRows.data })
+    .from(prepRawRows)
+    .where(eq(prepRawRows.sourceFileId, sf.id))
+    .orderBy(prepRawRows.rowNumber);
+  const reps = await fetchReps(input.distributorId);
+  const canonical = applyMapping(headers, raw.map((r) => (r.data ?? {}) as Record<string, string>), input.spec, reps);
+  const withIssues = canonical.filter((c) => c.issues.length > 0).length;
+  if (withIssues) return { error: `${withIssues} row(s) still have unmapped status or owner values.` };
+
+  const { records, skipped } = toClientRecords(canonical);
+  if (!records.length) return { error: "No rows with a company name to process." };
+
+  const [sv] = await prep
+    .select({ id: prepSettingsVersions.id })
+    .from(prepSettingsVersions)
+    .orderBy(desc(prepSettingsVersions.version))
+    .limit(1);
+
+  // Save the mapping used, so the run is reproducible and later files pre-fill.
+  const tmpl = await saveMappingTemplateAction({ distributorId: input.distributorId, kind: "client", spec: input.spec });
+  if (!("error" in tmpl)) {
+    await prep.update(prepSourceFiles).set({ mappingTemplateId: tmpl.id }).where(eq(prepSourceFiles.id, sf.id));
+  }
+
+  let contacts = 0;
+  const CHUNK = 250;
+  for (let i = 0; i < records.length; i += CHUNK) {
+    const slice = records.slice(i, i + CHUNK);
+    const ids = await prep
+      .insert(prepSourceRecords)
+      .values(
+        slice.map((r) => ({
+          runId: run.id,
+          distributorId: input.distributorId,
+          label: "client" as const,
+          name: r.name,
+          street: r.street,
+          unit: r.unit,
+          city: r.city,
+          state: r.state,
+          zip5: r.zip5,
+          phone: r.phone,
+          website: r.website,
+          industry: r.industry,
+          status: r.status,
+          ownerId: r.ownerId,
+          ownerEmail: r.ownerEmail,
+          programCode: r.programCode,
+          totalVehicles: r.totalVehicles,
+          truckCount: r.truckCount,
+          vanCount: r.vanCount,
+          secondaryValues: { client_fields: r.clientFields, row_number: r.rowNumber },
+        })),
+      )
+      .returning({ id: prepSourceRecords.id });
+    const contactRows = slice
+      .map((r, j) => (r.contact ? { sourceRecordId: ids[j].id, ...r.contact, source: "source" } : null))
+      .filter((c): c is NonNullable<typeof c> => c !== null);
+    if (contactRows.length) {
+      await prep.insert(prepContacts).values(contactRows);
+      contacts += contactRows.length;
+    }
+  }
+
+  await prep
+    .update(prepRuns)
+    .set({ settingsVersionId: sv?.id ?? null })
+    .where(eq(prepRuns.id, run.id));
+  await prep.insert(prepJobs).values({
+    runId: run.id,
+    stage: "client",
+    status: "pending",
+    payload: { run_id: run.id },
+  });
+
+  return { runId: run.id, records: records.length, contacts, skipped };
 }

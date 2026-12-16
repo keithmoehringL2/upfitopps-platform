@@ -134,6 +134,13 @@
       "when": 1796914278295,
       "tag": "0018_dazzling_dark_phoenix",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797433145089,
+      "tag": "0019_right_scalphunter",
+      "breakpoints": true
     }
   ]
 }

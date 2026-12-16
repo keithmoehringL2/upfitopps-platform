@@ -6,6 +6,7 @@ import { logOutcome, type LogState } from "@/lib/rep/actions";
 import { FOLLOW_UP_OPTIONS, OUTCOMES } from "@/lib/rep/outcomes";
 import { markSkipped, queueToast } from "@/lib/rep/session-state";
 import { enqueueOutcome } from "@/lib/rep/outbox";
+import { showToast } from "@/lib/rep/toast";
 
 const TODAY = new Date().toISOString().slice(0, 10);
 function daysFromToday(dateStr: string): number | null {
@@ -15,7 +16,19 @@ function daysFromToday(dateStr: string): number | null {
   return d > 0 ? d : null;
 }
 
-export function LogOutcomeForm({ companyId }: { companyId: string }) {
+/**
+ * `variant="rep"` (default) is the mobile flow: offline outbox, Skip, and
+ * "Save & next" back to the queue. `variant="manager"` stays on the company
+ * page: it saves, toasts, resets and refreshes the record in place.
+ */
+export function LogOutcomeForm({
+  companyId,
+  variant = "rep",
+}: {
+  companyId: string;
+  variant?: "rep" | "manager";
+}) {
+  const isManager = variant === "manager";
   const router = useRouter();
   const [state, action, pending] = useActionState<LogState | undefined, FormData>(
     logOutcome,
@@ -30,13 +43,20 @@ export function LogOutcomeForm({ companyId }: { companyId: string }) {
   const [removeOn, setRemoveOn] = useState(false);
   const [removeKind, setRemoveKind] = useState<"remove" | "dnc">("remove");
 
-  // On a successful save, hand a toast to the queue page and navigate there.
+  // On a successful save: reps get handed back to the queue with a toast;
+  // managers stay on the record, which refreshes with the new activity.
   useEffect(() => {
-    if (state?.ok) {
+    if (!state?.ok) return;
+    if (isManager) {
+      showToast(state.toast ?? "Outcome logged.");
+      setOutcome(""); setWho(""); setNotInterested(false); setNote("");
+      setFollowUpDays(null); setFuDate(""); setRemoveOn(false); setRemoveKind("remove");
+      router.refresh();
+    } else {
       queueToast(state.toast ?? "Outcome logged.");
       router.push("/rep");
     }
-  }, [state, router]);
+  }, [state, router, isManager]);
 
   const isGk = outcome === "gatekeeper";
   const isDm = outcome === "decision_maker";
@@ -44,7 +64,7 @@ export function LogOutcomeForm({ companyId }: { companyId: string }) {
   // When offline, don't hit the server action — queue the outcome in the local
   // outbox (IndexedDB) and move on. OfflineSync replays it on reconnect.
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
+    if (!isManager && typeof navigator !== "undefined" && !navigator.onLine) {
       e.preventDefault();
       const payload: Record<string, string> = {
         companyId,
@@ -218,6 +238,18 @@ export function LogOutcomeForm({ companyId }: { companyId: string }) {
         <p style={{ color: "var(--accent-700)", fontSize: 14, margin: 0 }}>{state.error}</p>
       )}
 
+      {isManager ? (
+        <button
+          type="submit"
+          disabled={pending || !outcome}
+          className="btn btn-primary"
+          style={{ alignSelf: "flex-start", minHeight: 48, padding: "0 22px", fontSize: 16 }}
+        >
+          <i className="ph-duotone ph-floppy-disk" />
+          <span>{pending ? "Saving…" : outcome ? "Log outcome" : "Pick an outcome"}</span>
+        </button>
+      ) : (
+      <>
       {/* Persistent action bar — pinned to the bottom of the mobile column so
           it stays put regardless of the Decision-Maker / Quote sections that
           follow this form in the page. */}
@@ -271,6 +303,8 @@ export function LogOutcomeForm({ companyId }: { companyId: string }) {
           <i className="ph-duotone ph-arrow-right" />
         </button>
       </div>
+      </>
+      )}
     </form>
   );
 }

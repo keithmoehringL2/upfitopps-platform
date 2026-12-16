@@ -10,6 +10,7 @@ import {
   type MappingSpec,
   type Rep,
 } from "@/lib/prep/source-mapping";
+import { splitFullName, toClientRecords } from "@/lib/prep/client-ingest";
 
 let passed = 0;
 let failed = 0;
@@ -104,6 +105,39 @@ const reps: Rep[] = [
   const rows = [{ Stage: "A" }, { Stage: "B" }, { Stage: "A" }, { Stage: "" }];
   const vals = distinctValues(headers, rows, { Stage: "status" }, "status");
   check("distinct: dedupes + drops blanks", vals.length === 2 && vals.join(",") === "A,B");
+}
+
+// ── client ingest (CP) ───────────────────────────────────────────────────────
+{
+  const m = autoMapHeaders(["Account Name", "First Name", "Last Name", "Email", "Title", "Contact Phone"]);
+  check("auto: first name → contact_first_name", m["First Name"] === "contact_first_name");
+  check("auto: email → contact_email", m["Email"] === "contact_email");
+  check("auto: title → contact_title", m["Title"] === "contact_title");
+  check("auto: ST → state", autoMapHeaders(["ST"])["ST"] === "state");
+  check("split: first last", splitFullName("Dana Lee").join("|") === "Dana|Lee");
+  check("split: last, first", splitFullName("Lee, Dana").join("|") === "Dana|Lee");
+  check("split: single", splitFullName("Cher")[0] === "Cher" && splitFullName("Cher")[1] === null);
+  const headers = ["Name", "Street", "Phone", "Rep", "Stage", "Contact", "Email", "Trucks"];
+  const rows = [
+    { Name: "Acme Co", Street: "123 Main St", Phone: "", Rep: "Dana Lee", Stage: "Customer", Contact: "Pat Smith", Email: "PAT@ACME.COM", Trucks: "1,200" },
+    { Name: "  ", Street: "9 Elm", Phone: "555", Rep: "", Stage: "", Contact: "", Email: "", Trucks: "" },
+    { Name: "NoContact", Street: "", Phone: "555", Rep: "", Stage: "Lead", Contact: "", Email: "", Trucks: "x" },
+  ];
+  const spec: MappingSpec = {
+    columnMap: { Name: "company_name", Street: "address", Phone: "phone", Rep: "owner", Stage: "status", Contact: "contact_name", Email: "contact_email", Trucks: "truck_count" },
+    statusMap: { Customer: "customer", Lead: "prospect" },
+    ownerMap: { "Dana Lee": "r1" },
+  };
+  const { records, skipped } = toClientRecords(applyMapping(headers, rows, spec, reps));
+  check("client: blank name skipped", skipped.length === 1 && skipped[0].rowNumber === 2);
+  check("client: two records", records.length === 2);
+  const a = records[0];
+  check("client: status + owner carried", a.status === "customer" && a.ownerId === "r1" && a.ownerEmail === "dana@dist.com");
+  check("client: contact split + email lowercased", a.contact?.firstName === "Pat" && a.contact?.lastName === "Smith" && a.contact?.email === "pat@acme.com");
+  check("client: int parse with comma", a.truckCount === 1200);
+  check("client: clientFields excludes blank phone", a.clientFields.includes("street") && !a.clientFields.includes("phone"));
+  check("client: no contact when blank", records[1].contact === null);
+  check("client: bad int → null", records[1].truckCount === null);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

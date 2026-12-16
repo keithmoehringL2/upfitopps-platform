@@ -69,6 +69,14 @@ def mark_failed_or_retry(conn: psycopg.Connection, job: dict[str, Any], error: s
             "finished_at = CASE WHEN %s THEN NULL ELSE now() END, updated_at=now() WHERE id=%s",
             (new_status, error, retry, job["id"]),
         )
+        # Out of attempts: the run can't progress, so say so instead of leaving
+        # it showing "running" forever. Finished/canceled runs are left alone.
+        if not retry and job.get("run_id"):
+            conn.execute(
+                "UPDATE prep_runs SET status='failed', finished_at=now() "
+                "WHERE id=%s AND status IN ('pending','running')",
+                (job["run_id"],),
+            )
     return retry
 
 

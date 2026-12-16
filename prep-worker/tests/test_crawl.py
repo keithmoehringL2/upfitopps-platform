@@ -121,5 +121,9 @@ check("email mailto kept even if not in text",
       cr.extract_emails('<a href="mailto:jane@acme.com">Email</a><p>Call us</p>', "Call us"),
       ["jane@acme.com"])
 
+# NUL bytes can't be stored in Postgres text (Houston Roofing Only crash)
+check("strip_nul: drops NUL", cr.strip_nul("<p>a\x00b</p>"), "<p>ab</p>")
+check("strip_nul: None → empty", cr.strip_nul(None), "")
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

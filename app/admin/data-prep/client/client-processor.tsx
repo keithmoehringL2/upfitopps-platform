@@ -3,13 +3,14 @@
 import { useMemo, useState, useTransition } from "react";
 
 import {
-  createClientRunAction,
   distinctValuesAction,
   listMappingTemplatesAction,
   listRepsAction,
   previewSourceMappingAction,
   saveMappingTemplateAction,
-  uploadSourceFileAction,
+  startClientRunAction,
+  uploadClientFileAction,
+  type ClientStartResult,
   type MappingTemplateRow,
   type PreviewResult,
 } from "@/lib/prep/actions";
@@ -27,7 +28,7 @@ import {
   type StatusMap,
 } from "@/lib/prep/source-mapping";
 
-type Phase = "upload" | "map" | "preview";
+type Phase = "upload" | "map" | "preview" | "started";
 interface Distributor {
   id: string;
   name: string;
@@ -41,8 +42,8 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
   // upload state
   const [distributorId, setDistributorId] = useState("");
   const [runName, setRunName] = useState("");
-  const [fileName, setFileName] = useState("");
-  const [csvText, setCsvText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [runId, setRunId] = useState("");
 
   // mapping state
   const [sourceFileId, setSourceFileId] = useState("");
@@ -60,34 +61,29 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
 
   // preview state
   const [preview, setPreview] = useState<PreviewResult | null>(null);
+  const [started, setStarted] = useState<ClientStartResult | null>(null);
 
   const headerFor = (field: string) => headers.find((h) => columnMap[h] === field);
   const validation = useMemo(() => validateMapping(columnMap), [columnMap]);
 
   // ── upload ─────────────────────────────────────────────────────────────────
   function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    setFileName(f.name);
-    const reader = new FileReader();
-    reader.onload = () => setCsvText(String(reader.result ?? ""));
-    reader.readAsText(f);
+    setFile(e.target.files?.[0] ?? null);
   }
 
   function doUpload() {
+    if (!file) return;
     setError(null);
     startTransition(async () => {
-      const run = await createClientRunAction(distributorId, runName);
-      if ("error" in run) return setError(run.error);
-      const res = await uploadSourceFileAction({
-        runId: run.runId,
-        distributorId,
-        kind: "client",
-        filename: fileName,
-        csvText,
-      });
+      // Multipart upload: a large CSV as a string argument breaks the Server Action parser.
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("distributorId", distributorId);
+      fd.append("name", runName);
+      const res = await uploadClientFileAction(fd);
       if ("error" in res) return setError(res.error);
 
+      setRunId(res.runId);
       setSourceFileId(res.sourceFileId);
       setHeaders(res.headers);
       setRowCount(res.rowCount);
@@ -170,14 +166,36 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
     });
   }
 
+  function doStart() {
+    setError(null);
+    startTransition(async () => {
+      const res = await startClientRunAction({ runId, sourceFileId, distributorId, spec: spec() });
+      if ("error" in res) return setError(res.error);
+      setStarted(res);
+      setPhase("started");
+    });
+  }
+
+  function reset() {
+    setPhase("upload");
+    setError(null);
+    setFile(null);
+    setRunName("");
+    setRunId("");
+    setSourceFileId("");
+    setHeaders([]);
+    setColumnMap({});
+    setStatusMap({});
+    setOwnerMap({});
+    setPreview(null);
+    setStarted(null);
+    setSavedMsg(null);
+  }
+
   // ── render ─────────────────────────────────────────────────────────────────
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 1100 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <i className="ph-duotone ph-user-list" style={{ fontSize: 30, color: "var(--accent-700)" }} />
-        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 600 }}>Client data processor</h1>
-        <Steps phase={phase} />
-      </div>
+      <Steps phase={phase} />
 
       {error && (
         <div className="tag tag-outline" style={{ color: "var(--color-danger, #b00)", padding: "10px 14px" }}>
@@ -188,7 +206,9 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
       {phase === "upload" && (
         <section style={card}>
           <p style={{ margin: "0 0 4px", color: "var(--neutral-800)" }}>
-            Upload a distributor&rsquo;s cleaned CRM export (CSV). You&rsquo;ll map its columns next.
+            Upload a distributor&rsquo;s hand-cleaned CRM export (CSV). You&rsquo;ll map its columns
+            next. Client values always win: Google and the company&rsquo;s website only fill empty
+            fields, and status and owner come only from this file.
           </p>
           <Field label="Distributor">
             <select className="input" value={distributorId} onChange={(e) => setDistributorId(e.target.value)}>
@@ -212,12 +232,11 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
           </Field>
           <Field label="CSV file">
             <input type="file" accept=".csv,text/csv" onChange={onFile} />
-            {fileName && <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>{fileName}</span>}
           </Field>
           <div>
             <button
               className="btn btn-primary"
-              disabled={pending || !distributorId || !csvText}
+              disabled={pending || !distributorId || !file}
               onClick={doUpload}
             >
               {pending ? "Uploading…" : "Upload & continue"}
@@ -308,8 +327,34 @@ export function ClientProcessor({ distributors }: { distributors: Distributor[] 
       {phase === "preview" && preview && (
         <PreviewPane
           preview={preview}
+          pending={pending}
           onBack={() => setPhase("map")}
+          onStart={doStart}
         />
+      )}
+
+      {phase === "started" && started && (
+        <section style={card}>
+          <strong>Run started.</strong>
+          <p style={{ margin: 0, color: "var(--neutral-700)" }}>
+            {started.records.toLocaleString()} companies and {started.contacts.toLocaleString()} contacts
+            staged. The worker now runs clean-up, address check, Places, website check and crawl,
+            contacts, fills empty fields, dedupes and scores priority in the background. Track
+            progress and export on <strong>Runs &amp; export</strong>, and work flagged items
+            (possible duplicates, website name checks, unmapped industries) on <strong>Review</strong>.
+          </p>
+          {started.skipped.length > 0 && (
+            <p style={{ margin: 0, fontSize: 13, color: "var(--color-danger, #b00)" }}>
+              Skipped {started.skipped.length} row(s) with no company name (rows{" "}
+              {started.skipped.slice(0, 10).map((s) => s.rowNumber).join(", ")}
+              {started.skipped.length > 10 ? ", …" : ""}).
+            </p>
+          )}
+          <div style={{ fontSize: 12, color: "var(--neutral-600)" }}>Run id: {started.runId}</div>
+          <div>
+            <button className="btn btn-secondary" onClick={reset}>Start another</button>
+          </div>
+        </section>
       )}
     </div>
   );
@@ -327,10 +372,10 @@ const card: React.CSSProperties = {
 };
 
 function Steps({ phase }: { phase: Phase }) {
-  const steps: Phase[] = ["upload", "map", "preview"];
-  const names: Record<Phase, string> = { upload: "Upload", map: "Map", preview: "Preview" };
+  const steps: Phase[] = ["upload", "map", "preview", "started"];
+  const names: Record<Phase, string> = { upload: "Upload", map: "Map", preview: "Preview", started: "Run" };
   return (
-    <div style={{ marginLeft: "auto", display: "flex", gap: 8, fontSize: 13 }}>
+    <div style={{ display: "flex", gap: 8, fontSize: 13 }}>
       {steps.map((s, i) => (
         <span key={s} style={{ color: phase === s ? "var(--accent-700)" : "var(--neutral-700)", fontWeight: phase === s ? 600 : 400 }}>
           {i + 1}. {names[s]}
@@ -407,7 +452,17 @@ function ValueMap({ title, values, render }: { title: string; values: string[]; 
   );
 }
 
-function PreviewPane({ preview, onBack }: { preview: PreviewResult; onBack: () => void }) {
+function PreviewPane({
+  preview,
+  pending,
+  onBack,
+  onStart,
+}: {
+  preview: PreviewResult;
+  pending: boolean;
+  onBack: () => void;
+  onStart: () => void;
+}) {
   const { counts, validation, preview: rows } = preview;
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -426,7 +481,7 @@ function PreviewPane({ preview, onBack }: { preview: PreviewResult; onBack: () =
         <table className="table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
             <tr style={{ textAlign: "left", color: "var(--neutral-700)" }}>
-              {["#", "Company", "Address", "City", "ST", "ZIP", "Phone", "Status", "Owner", "Issues"].map((h) => (
+              {["#", "Company", "Address", "City", "ST", "ZIP", "Phone", "Status", "Owner", "Contact", "Issues"].map((h) => (
                 <th key={h} style={th}>{h}</th>
               ))}
             </tr>
@@ -443,20 +498,39 @@ function PreviewPane({ preview, onBack }: { preview: PreviewResult; onBack: () =
                 <td style={td}>{r.values.phone ?? ""}</td>
                 <td style={td}>{r.status ?? ""}</td>
                 <td style={td}>{r.ownerEmail ?? ""}</td>
+                <td style={td}>{contactLabel(r.values)}</td>
                 <td style={{ ...td, color: "var(--color-danger, #b00)" }}>{r.issues.map((i) => i.detail).join("; ")}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div>
-        <button className="btn btn-secondary" onClick={onBack}>Back to mapping</button>
+      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        <button
+          className="btn btn-primary"
+          disabled={pending || !validation.ok || counts.withIssues > 0}
+          onClick={onStart}
+        >
+          {pending ? "Starting…" : "Confirm & start run"}
+        </button>
+        <button className="btn btn-secondary" disabled={pending} onClick={onBack}>Back to mapping</button>
+        {counts.withIssues > 0 && (
+          <span style={{ fontSize: 13, color: "var(--color-danger, #b00)" }}>
+            Map every status and owner value before starting.
+          </span>
+        )}
       </div>
       <p style={{ fontSize: 12, color: "var(--neutral-700)", margin: 0 }}>
-        Showing up to 50 rows. Cleaning, address check, dedupe and export come in later pieces.
+        Showing up to 50 rows. Starting saves this mapping for the distributor and runs the full
+        pipeline in the background.
       </p>
     </section>
   );
+}
+
+function contactLabel(v: Record<string, string>): string {
+  const name = v.contact_name || [v.contact_first_name, v.contact_last_name].filter(Boolean).join(" ");
+  return [name, v.contact_email].filter(Boolean).join(" · ");
 }
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: "ok" | "warn" }) {

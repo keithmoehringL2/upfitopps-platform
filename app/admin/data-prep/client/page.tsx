@@ -2,7 +2,7 @@ import { requireAdmin, getCurrentUser } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import { AdminShell } from "../../admin-shell";
 import { DataPrepArea } from "../data-prep-area";
-import { ClientProcessor } from "./client-processor";
+import { ClientWorkspace } from "./client-workspace";
 
 export default async function ClientDataProcessorPage() {
   const ctx = await requireAdmin();
@@ -11,7 +11,7 @@ export default async function ClientDataProcessorPage() {
   return (
     <AdminShell active="data-prep" userName={me?.name ?? me?.email}>
       <DataPrepArea active="client">
-        <ClientProcessor distributors={distributors} />
+        <ClientWorkspace distributors={distributors} />
       </DataPrepArea>
     </AdminShell>
   );

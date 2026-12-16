@@ -157,6 +157,13 @@ export const prepSourceRecords = pgTable(
     entityFlag: text("entity_flag"), // VIO entity check (VP-4/M3): person/holding_company/lessor_or_dealer/null
     industryStatus: text("industry_status"), // VP-3: '' processed, 'industry not selected' set aside
     sourceProgramId: uuid("source_program_id"),
+    // Client data processor (CP): the rep's email resolved at mapping time (the
+    // worker has no platform DB) and the client's program code, both carried to
+    // the export. secondary_values keeps CP-2 provenance: which fields the client
+    // supplied ("client_fields") and the Google/website values seen for them.
+    ownerEmail: text("owner_email"),
+    programCode: text("program_code"),
+    secondaryValues: jsonb("secondary_values"),
     sic: text("sic"),
     reviewCount: integer("review_count").notNull().default(0),
     createdAt: now(),
@@ -189,6 +196,8 @@ export const prepCompanies = pgTable(
     fleetText: text("fleet_text"), // VIO fleet description → output fleet_mix (VP-5)
     status: text("status"), // customer / prospect (import status)
     ownerId: uuid("owner_id"),
+    ownerEmail: text("owner_email"), // CP: export owner_email (resolved from the client file)
+    programCode: text("program_code"), // CP: export program_code (client file)
     sourceProgramId: uuid("source_program_id"),
     excludedFromCohort: boolean("excluded_from_cohort").notNull().default(false),
     identityStatus: text("identity_status"),

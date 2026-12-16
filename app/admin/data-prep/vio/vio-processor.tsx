@@ -21,16 +21,6 @@ const card: React.CSSProperties = {
 
 const whiteField: React.CSSProperties = { background: "#fff" };
 
-async function fileToBase64(file: File): Promise<string> {
-  const buf = new Uint8Array(await file.arrayBuffer());
-  let bin = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < buf.length; i += chunk) {
-    bin += String.fromCharCode(...buf.subarray(i, i + chunk));
-  }
-  return btoa(bin);
-}
-
 export function VioProcessor({ distributors }: { distributors: Distributor[] }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -65,14 +55,12 @@ export function VioProcessor({ distributors }: { distributors: Distributor[] }) 
     setError(null);
     setResult(null);
     startTransition(async () => {
-      const contentBase64 = await fileToBase64(file);
-      const res = await createVioRunAction({
-        distributorId,
-        name: runName,
-        industries: [...picked],
-        filename: file.name,
-        contentBase64,
-      });
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("distributorId", distributorId);
+      fd.append("name", runName);
+      fd.append("industries", JSON.stringify([...picked]));
+      const res = await createVioRunAction(fd);
       if ("error" in res) return setError(res.error);
       setResult(res.runId);
     });
