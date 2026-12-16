@@ -152,7 +152,6 @@ export function RepHome(props: Props) {
           number={fuOpenCount}
           numberLabel="DUE"
           status={fuStat.total > 0 ? `${fuStat.done} of ${fuStat.total} done` : "Nothing due today"}
-          fill="var(--accent-100)"
           onClick={() => open("followups")}
         />
         <Card
@@ -162,8 +161,6 @@ export function RepHome(props: Props) {
           number={target}
           numberLabel="DAILY GOAL"
           status={worked >= target && target > 0 ? `Goal reached · ${worked} attempts` : `${worked} of ${target} attempted`}
-          fill="var(--accent-500)"
-          dark
           onClick={() => open("prospects")}
         />
         <Card
@@ -173,7 +170,6 @@ export function RepHome(props: Props) {
           number={openOpportunities.length}
           numberLabel="OPEN"
           status={openOpportunities.length > 0 ? `${openOpportunities.length} open` : "No open opportunities"}
-          fill="color-mix(in srgb, var(--color-accent-2-500, #fc4c02) 14%, var(--bg))"
           onClick={() => open("opportunities")}
         />
         <Card
@@ -183,7 +179,6 @@ export function RepHome(props: Props) {
           number={custOpenCount}
           numberLabel="DUE"
           status={custStat.total > 0 ? `${custStat.done} of ${custStat.total} checked in` : "None due"}
-          fill="var(--neutral-200)"
           onClick={() => open("customers")}
         />
       </div>
@@ -299,13 +294,12 @@ export function RepHome(props: Props) {
 }
 
 function Card({
-  icon, title, description, number, numberLabel, status, fill, dark, onClick,
+  icon, title, description, number, numberLabel, status, onClick,
 }: {
   icon: string; title: string; description: string; number: number; numberLabel: string;
-  status: string; fill: string; dark?: boolean; onClick: () => void;
+  status: string; onClick: () => void;
 }) {
-  const color = dark ? "var(--bg)" : "var(--text)";
-  const muted = dark ? "color-mix(in srgb, var(--bg) 80%, transparent)" : "var(--neutral-700)";
+  const muted = "var(--neutral-700)";
   return (
     <button
       type="button"
@@ -313,12 +307,12 @@ function Card({
       style={{
         textAlign: "left",
         cursor: "pointer",
-        border: "none",
+        border: "1px solid var(--neutral-300)",
         minHeight: 168,
         padding: 22,
         borderRadius: "var(--radius-sm)",
-        background: fill,
-        color,
+        background: "#fff",
+        color: "var(--text)",
         boxShadow: "var(--shadow-sm)",
         display: "flex",
         flexDirection: "column",
@@ -328,14 +322,14 @@ function Card({
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-          <span style={{ fontSize: 28, fontWeight: 600, display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 28, fontWeight: 600, display: "flex", alignItems: "center", gap: 10, color: "var(--accent-500)" }}>
             <i className={`ph-duotone ${icon}`} style={{ fontSize: 28 }} />
             {title}
           </span>
           <span style={{ fontSize: 16, color: muted }}>{description}</span>
         </div>
         <div style={{ textAlign: "right", flex: "none" }}>
-          <div style={{ fontSize: 48, fontWeight: 600, lineHeight: 1 }}>{number}</div>
+          <div style={{ fontSize: 48, fontWeight: 600, lineHeight: 1, color: "var(--color-accent-2-500)" }}>{number}</div>
           <div style={{ fontSize: 11, letterSpacing: "0.06em", textTransform: "uppercase", fontWeight: 600, color: muted }}>{numberLabel}</div>
         </div>
       </div>
