@@ -671,11 +671,14 @@ export async function exportRunAction(runId: string, filter: ExportFilter): Prom
   if (!(await requireL2())) return { error: "not_authorized" };
   const prep = getPrepDb();
   const me = await getCurrentUser();
-  const run = (await prep.select({ d: prepRuns.distributorId }).from(prepRuns).where(eq(prepRuns.id, runId)).limit(1))[0];
+  const run = (await prep.select({ d: prepRuns.distributorId, tool: prepRuns.tool }).from(prepRuns).where(eq(prepRuns.id, runId)).limit(1))[0];
   if (!run) return { error: "run_not_found" };
 
   const comps = await readyCompanies(runId, filter);
-  const companyRows = comps.map((c) => companyToRow(c as unknown as Record<string, unknown>));
+  // The run's tool is the OF `source`; owner email (client runs, CP-3) is on the company.
+  const companyRows = comps.map((c) =>
+    companyToRow(c as unknown as Record<string, unknown>, { source: run.tool, ownerEmail: c.ownerEmail ?? "" }),
+  );
   const contactRows: ReturnType<typeof contactToRow>[] = [];
   for (const c of comps) {
     const ks = await prep.select().from(prepContacts).where(eq(prepContacts.companyId, c.id)).orderBy(asc(prepContacts.lastName));

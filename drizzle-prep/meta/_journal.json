@@ -71,6 +71,13 @@
       "when": 1797363527379,
       "tag": "0009_light_proteus",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797430137338,
+      "tag": "0010_clever_argent",
+      "breakpoints": true
     }
   ]
 }

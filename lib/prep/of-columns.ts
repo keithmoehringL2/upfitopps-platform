@@ -51,11 +51,11 @@ export function companyToRow(
     total_vehicles: s(c.totalVehicles ?? c.total_vehicles),
     truck_count: s(c.truckCount ?? c.truck_count),
     van_count: s(c.vanCount ?? c.van_count),
-    fleet_mix: "",
+    fleet_mix: s(c.fleetText ?? c.fleet_text),
     priority_score: s(c.priorityScore ?? c.priority_score),
     priority_note: s(c.priorityExplanation ?? c.priority_explanation),
     owner_email: s(opts.ownerEmail ?? ""),
-    program_code: "",
+    program_code: s(c.programCode ?? c.program_code),
     touch_interval_days: "",
     place_id: s(c.placeId ?? c.place_id),
     latitude: s(c.lat),
@@ -83,7 +83,8 @@ export function contactToRow(k: Record<string, unknown>, companyRef: string): Cs
     role_category: s(k.roleCategory ?? k.role_category),
     current_status: s(k.currentStatus ?? k.current_status),
     is_suggested_decision_maker: s(Boolean(k.isSuggestedDecisionMaker ?? k.is_suggested_decision_maker)),
-    source: s(k.source ?? "website"),
+    // OF: source_data | website ("source" is the DB value for file contacts).
+    source: k.source === "source" ? "source_data" : s(k.source ?? "website"),
     evidence_url: s(k.evidenceUrl ?? k.evidence_url),
   };
 }

@@ -67,7 +67,7 @@ def company_row(c: dict, *, source: str = "local_search", owner_email: str = "",
         "priority_score": _s(c.get("priority_score")),
         "priority_note": _s(c.get("priority_explanation")),
         "owner_email": _s(owner_email),
-        "program_code": "",
+        "program_code": _s(c.get("program_code")),
         "touch_interval_days": "",
         "place_id": _s(c.get("place_id")),
         "latitude": _s(c.get("lat")),
@@ -95,7 +95,8 @@ def contact_row(k: dict, company_ref: str) -> dict:
         "role_category": _s(k.get("role_category")),
         "current_status": _s(k.get("current_status")),
         "is_suggested_decision_maker": _s(bool(k.get("is_suggested_decision_maker"))),
-        "source": _s(k.get("source") or "website"),
+        # OF: source_data | website ("source" is the DB value for file contacts).
+        "source": "source_data" if k.get("source") == "source" else _s(k.get("source") or "website"),
         "evidence_url": _s(k.get("evidence_url")),
     }
 

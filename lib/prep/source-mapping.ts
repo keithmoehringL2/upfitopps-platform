@@ -37,6 +37,14 @@ export const SOURCE_FIELDS: SourceField[] = [
   { key: "van_count", label: "Van count" },
   { key: "program_code", label: "Program / source code" },
   { key: "notes", label: "Notes" },
+  // One contact per row (client CRM exports usually carry a primary contact).
+  // Source contacts always beat website contacts (SH-9).
+  { key: "contact_first_name", label: "Contact first name" },
+  { key: "contact_last_name", label: "Contact last name" },
+  { key: "contact_name", label: "Contact full name" },
+  { key: "contact_title", label: "Contact title" },
+  { key: "contact_email", label: "Contact email" },
+  { key: "contact_phone", label: "Contact phone" },
 ];
 
 const SOURCE_FIELD_KEYS = new Set(SOURCE_FIELDS.map((f) => f.key));
@@ -52,7 +60,7 @@ const BUILTIN_SYNONYMS: Record<string, string> = {
   address: "address", "street address": "address", street: "address", "address 1": "address", "address line 1": "address",
   unit: "unit", suite: "unit", ste: "unit", "address 2": "unit", "address line 2": "unit", apt: "unit",
   city: "city", town: "city",
-  state: "state", province: "state", region: "state",
+  state: "state", st: "state", province: "state", region: "state",
   zip: "zip", "zip code": "zip", "postal code": "zip", zipcode: "zip", postal: "zip",
   phone: "phone", "phone number": "phone", telephone: "phone", tel: "phone",
   website: "website", url: "website", "web site": "website", domain: "website",
@@ -64,6 +72,12 @@ const BUILTIN_SYNONYMS: Record<string, string> = {
   "van count": "van_count", vans: "van_count",
   "program code": "program_code", program: "program_code", "source code": "program_code", source: "program_code",
   notes: "notes", note: "notes", comments: "notes",
+  "first name": "contact_first_name", firstname: "contact_first_name", "contact first name": "contact_first_name",
+  "last name": "contact_last_name", lastname: "contact_last_name", surname: "contact_last_name", "contact last name": "contact_last_name",
+  contact: "contact_name", "contact name": "contact_name", "primary contact": "contact_name", "full name": "contact_name",
+  title: "contact_title", "job title": "contact_title", "contact title": "contact_title", position: "contact_title",
+  email: "contact_email", "e mail": "contact_email", "email address": "contact_email", "contact email": "contact_email",
+  "contact phone": "contact_phone", mobile: "contact_phone", "cell phone": "contact_phone", "direct phone": "contact_phone",
 };
 
 export type ColumnMap = Record<string, string>; // header → field key | DONT_IMPORT | ""

@@ -21,11 +21,11 @@ export const DATA_PREP_SECTIONS: DataPrepSection[] = [
     icon: "ph-user-list",
     blurb: "Clean a distributor's hand-prepared CRM export. Client values always win; website, Google and VIO only fill blanks.",
     upcoming: [
-      "Upload + column mapping with saved templates",
-      "Clean-up, address check and website discovery",
-      "Emits the standard companies.csv + contacts.csv",
+      "Upload + column mapping (status, owner, contact) with saved templates",
+      "Clean-up, address check, Places and website check — filling empty fields only",
+      "Dedupe, priority, review, and the standard companies.csv + contacts.csv",
     ],
-    piece: "Later phase",
+    piece: "Phase 2",
   },
   {
     key: "local-search",

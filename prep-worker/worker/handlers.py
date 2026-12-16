@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, contacts, crawl, export, matching, namecheck, priority, search, sitecontact, vio
+from . import cleanup, client, contacts, crawl, export, matching, namecheck, priority, search, sitecontact, vio
 from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
 from .adapters.ai import STRONG_AI_MODEL
 from .adapters.base import AddressQuery, AiRequest
@@ -718,7 +718,8 @@ def extract_contacts(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
 _COMPANY_FIELDS = ("name", "street", "unit", "city", "state", "zip5", "phone", "website",
                    "root_domain", "place_id", "lat", "lng", "industry", "status", "owner_id",
-                   "source_program_id", "total_vehicles", "truck_count", "van_count", "fleet_text")
+                   "source_program_id", "total_vehicles", "truck_count", "van_count", "fleet_text",
+                   "owner_email", "program_code")
 
 
 def _load_shared_identifiers(conn: psycopg.Connection, distributor_id: Any) -> tuple[set, set]:
@@ -761,11 +762,15 @@ def _website_fresh_mobile(conn: psycopg.Connection, root_domain: Optional[str], 
 
 
 def _dedup_company_contacts(conn: psycopg.Connection, company_id: Any) -> None:
-    """Collapse duplicate people on a merged company (email, then first+last),
-    keeping a suggested decision-maker over a non-suggested twin."""
+    """Collapse duplicate people on a merged company (email, then first+last).
+    Source-data people beat website people (SH-9), then a suggested
+    decision-maker beats a non-suggested twin. The kept row takes the twin's
+    values only for its own empty fields (title, email, phone, role, status,
+    evidence), and the decision-maker flag if the twin had it."""
     rows = conn.execute(
         "SELECT id, first_name, last_name, email, is_suggested_decision_maker "
-        "FROM prep_contacts WHERE company_id=%s ORDER BY is_suggested_decision_maker DESC, id",
+        "FROM prep_contacts WHERE company_id=%s "
+        "ORDER BY (source='source') DESC, is_suggested_decision_maker DESC, id",
         (company_id,),
     ).fetchall()
     seen: dict = {}
@@ -773,6 +778,15 @@ def _dedup_company_contacts(conn: psycopg.Connection, company_id: Any) -> None:
         email = (r["email"] or "").strip().lower()
         key = ("e", email) if email else ("n", (r["first_name"] or "").lower(), (r["last_name"] or "").lower())
         if key in seen:
+            conn.execute(
+                "UPDATE prep_contacts k SET title=COALESCE(k.title, t.title), email=COALESCE(k.email, t.email), "
+                "phone=COALESCE(k.phone, t.phone), role_category=COALESCE(k.role_category, t.role_category), "
+                "current_status=COALESCE(k.current_status, t.current_status), "
+                "evidence_url=COALESCE(k.evidence_url, t.evidence_url), "
+                "is_suggested_decision_maker=(k.is_suggested_decision_maker OR t.is_suggested_decision_maker) "
+                "FROM prep_contacts t WHERE k.id=%s AND t.id=%s",
+                (seen[key], r["id"]),
+            )
             conn.execute("DELETE FROM prep_contacts WHERE id=%s", (r["id"],))
         else:
             seen[key] = r["id"]
@@ -920,6 +934,10 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             "DELETE FROM prep_company_links WHERE company_id IN (SELECT id FROM prep_companies WHERE run_id=%s)",
             (run_id,),
         )
+        conn.execute(
+            "DELETE FROM prep_field_values WHERE company_id IN (SELECT id FROM prep_companies WHERE run_id=%s)",
+            (run_id,),
+        )
         conn.execute("DELETE FROM prep_companies WHERE run_id=%s", (run_id,))
         conn.execute("DELETE FROM prep_review_items WHERE run_id=%s AND queue='M1'", (run_id,))
         conn.execute(
@@ -934,13 +952,22 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             ordered = [primary] + [m for m in members if m is not primary]
 
             def pick(field):
-                for m in ordered:
+                # CP-2: a value the client supplied beats one we filled in, even
+                # from a lower-ranked duplicate (client_fields is empty for other
+                # tools, so their order is unchanged).
+                client_first = sorted(
+                    ordered,
+                    key=lambda m: field not in ((m["_row"].get("secondary_values") or {}).get("client_fields") or []),
+                )
+                for m in client_first:
                     v = m["_row"][field]
                     if v not in (None, ""):
                         return v
                 return None
 
             vals = {f: pick(f) for f in _COMPANY_FIELDS}
+            # Status ladder: a customer anywhere in the cluster stays a customer.
+            vals["status"] = client.best_status(m["_row"]["status"] for m in ordered) or vals["status"]
             has_identity = any(m["_row"]["website_status"] == "verified" or m["_row"]["place_id"] for m in members)
             identity_status = "confirmed" if has_identity else "unverified"
 
@@ -966,15 +993,15 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 "INSERT INTO prep_companies (run_id, distributor_id, name, address, city, state, zip5, phone, "
                 "website, root_domain, place_id, lat, lng, industry, total_vehicles, truck_count, van_count, "
                 "fleet_text, status, owner_id, source_program_id, identity_status, priority_score, priority_signals, "
-                "priority_explanation, pipeline_state, hold_reason, settings_version_id) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                "priority_explanation, pipeline_state, hold_reason, settings_version_id, owner_email, program_code) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
                 (
                     run_id, distributor_id, vals["name"], vals["street"], vals["city"], vals["state"], vals["zip5"],
                     vals["phone"], vals["website"], vals["root_domain"], vals["place_id"], vals["lat"], vals["lng"],
                     vals["industry"], vals["total_vehicles"], vals["truck_count"], vals["van_count"],
                     vals["fleet_text"], vals["status"], vals["owner_id"], vals["source_program_id"], identity_status, pscore,
                     json.dumps(psignals), pexpl,
-                    pipeline_state, hold_reason, sv,
+                    pipeline_state, hold_reason, sv, vals["owner_email"], vals["program_code"],
                 ),
             ).fetchone()["id"]
             if entity:
@@ -1210,8 +1237,9 @@ def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     and can be exported after the operator resolves them. Returns companies exported."""
     payload = job.get("payload") or {}
     run_id = payload.get("run_id") or job.get("run_id")
-    run = conn.execute("SELECT distributor_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    run = conn.execute("SELECT distributor_id, tool FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
     distributor_id = run["distributor_id"] if run else None
+    source = (run["tool"] if run else None) or "local_search"
 
     flagged = _companies_with_open_reviews(conn, run_id)
     all_comps = conn.execute(
@@ -1222,7 +1250,7 @@ def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     comp_rows: list[dict] = []
     cont_rows: list[dict] = []
     for c in comps:
-        comp_rows.append(export.company_row(dict(c)))
+        comp_rows.append(export.company_row(dict(c), source=source, owner_email=c.get("owner_email") or ""))
         for k in conn.execute(
             "SELECT * FROM prep_contacts WHERE company_id=%s ORDER BY last_name, first_name", (c["id"],)
         ).fetchall():
@@ -1427,4 +1455,283 @@ def vio_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         ("review" if open_reviews else "complete", run_id),
     )
     log.info("vio run=%s exported=%s open_reviews=%s", run_id, exported, open_reviews)
+    return exported
+
+
+# ---------------------------------------------------------------------------
+# Client data processor (Phase 2, CP-1..3)
+# ---------------------------------------------------------------------------
+# The admin action applies the SH-1 mapping and writes one staging record per
+# client row (label 'client', status + owner from the file) plus its source
+# contact, then enqueues the `client` job. Client values always win (CP-2):
+# every enrichment stage below only fills fields the client left empty and keeps
+# what Google / the website said as secondary values (prep_field_values).
+
+
+def _place_type_industries(conn: psycopg.Connection, sv: Any) -> dict[str, str]:
+    if sv is None:
+        return {}
+    return {
+        r["place_type"]: r["industry"]
+        for r in conn.execute(
+            "SELECT place_type, industry FROM prep_place_type_mappings "
+            "WHERE settings_version_id=%s AND industry IS NOT NULL",
+            (sv,),
+        ).fetchall()
+    }
+
+
+@register("client_prepare")
+def client_prepare(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """After SH-2 clean-up: normalize the client's source contacts (email,
+    phone), take a website candidate from contact email domains when the client
+    gave none (SH-4 step 2, free-mail skipped), and open one M2 item listing
+    industry labels that don't map to L2's list (SH-2: unmapped → review).
+    Idempotent. Returns records prepared."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute("SELECT distributor_id, settings_version_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    if not run:
+        raise RuntimeError(f"client_prepare: run {run_id} not found")
+    free, industries, _sic = _load_reference(conn, run["settings_version_id"])
+
+    rows = conn.execute(
+        "SELECT id, website, industry, secondary_values FROM prep_source_records WHERE run_id=%s", (run_id,)
+    ).fetchall()
+    unmapped: Counter = Counter()
+    from_email = 0
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue='M2' AND payload->>'kind'='unmapped_industry'",
+            (run_id,),
+        )
+        for r in rows:
+            cts = conn.execute(
+                "SELECT id, email, phone FROM prep_contacts WHERE source_record_id=%s AND source='source'", (r["id"],)
+            ).fetchall()
+            for c in cts:
+                conn.execute(
+                    "UPDATE prep_contacts SET email=%s, phone=%s WHERE id=%s",
+                    (cleanup.normalize_email(c["email"]), cleanup.normalize_phone(c["phone"]), c["id"]),
+                )
+            if not (r["website"] or "").strip():
+                root = client.email_domain_website([c["email"] for c in cts], free)
+                if root:
+                    sv = client.secondary(r["secondary_values"])
+                    sv["website"] = {**sv["website"], "website": root}
+                    sv["filled"]["website"] = "website"
+                    conn.execute(
+                        "UPDATE prep_source_records SET website=%s, root_domain=%s, secondary_values=%s WHERE id=%s",
+                        (f"https://{root}/", root, json.dumps(sv), r["id"]),
+                    )
+                    from_email += 1
+            if r["industry"] and industries and r["industry"] not in industries:
+                unmapped[r["industry"]] += 1
+        if unmapped:
+            conn.execute(
+                "INSERT INTO prep_review_items (run_id, distributor_id, queue, company_ids, payload, status) "
+                "VALUES (%s,%s,'M2',%s,%s,'open')",
+                (run_id, run["distributor_id"], json.dumps([]),
+                 json.dumps({"kind": "unmapped_industry", "items": unmapped.most_common(100), "count": len(unmapped)})),
+            )
+    log.info("client_prepare run=%s records=%s website_from_email=%s unmapped_industry=%s",
+             run_id, len(rows), from_email, len(unmapped))
+    return len(rows)
+
+
+@register("client_places")
+def client_places(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """SH-8 for client records, CP-2 style: look each record up (name + phone,
+    then name + city), accept the hit only when the phone matches or the name
+    agrees (so a wrong business never fills a client blank), attach Place ID,
+    coordinates and review count, and fill ONLY empty fields (phone, website,
+    industry from the place type, address as a group). Google's values are kept
+    as secondary values. Returns records matched to a place."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute("SELECT settings_version_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    sv_id = run["settings_version_id"] if run else None
+    abbrev = _load_abbrev(conn, sv_id)
+    type_map = _place_type_industries(conn, sv_id)
+    places = get_places()
+
+    rows = conn.execute(
+        "SELECT id, name, street, unit, city, state, zip5, phone, website, industry, place_id, secondary_values "
+        "FROM prep_source_records WHERE run_id=%s",
+        (run_id,),
+    ).fetchall()
+    found = 0
+    with conn.transaction():
+        for r in rows:
+            name = (r["name"] or "").strip()
+            if r["place_id"] or not name:
+                continue
+            res = _places_search_best(
+                places, name, (r["phone"] or "").strip(), (r["city"] or "").strip(), (r["state"] or "").strip()
+            )
+            if res is None:
+                continue
+            g_phone = cleanup.normalize_phone(res.phone)
+            score, dmatch, _ = namecheck.best_name_match(name, [res.name], abbrev, namecheck.DEFAULT_GENERIC_WORDS)
+            if not ((g_phone and g_phone == r["phone"]) or dmatch or score >= 0.6):
+                continue  # not confidently the same business
+            street, city, state, zip5 = _parse_formatted_address(res.formatted_address)
+            cand = {
+                "name": res.name,
+                "phone": g_phone,
+                "website": res.website or None,
+                "street": cleanup.titlecase_address(street) or None,
+                "city": cleanup.titlecase_name(city) or None,
+                "state": cleanup.normalize_state(state) or None,
+                "zip5": cleanup.normalize_zip(zip5) or None,
+                "industry": next((type_map[t] for t in res.types if t in type_map), None),
+            }
+            sv = client.secondary(r["secondary_values"])
+            updates = client.fill_blanks(dict(r), cand, "places", sv)
+            if "website" in updates:
+                updates["root_domain"] = cleanup.root_domain(updates["website"])
+            sets = ", ".join(f"{k}=%s" for k in updates)
+            conn.execute(
+                "UPDATE prep_source_records SET place_id=%s, lat=COALESCE(lat, %s), lng=COALESCE(lng, %s), "
+                f"review_count=%s, secondary_values=%s{', ' + sets if sets else ''} WHERE id=%s",
+                (res.place_id, res.lat, res.lng, res.review_count, json.dumps(sv), *updates.values(), r["id"]),
+            )
+            found += 1
+    log.info("client_places run=%s found=%s", run_id, found)
+    return found
+
+
+@register("client_site_fill")
+def client_site_fill(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """'Missing data filled' from the business's own (verified) website, CP-2
+    style: only for records still missing a street or phone, AI picks the site
+    location that matches the client record; a confident match fills ONLY the
+    empty fields (address as a group). An unconfident match is kept as a
+    secondary value only. Unlike the LS/VIO site_contact stage this never
+    replaces a client value. Returns records with a field filled."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    ai = get_ai()
+    rows = conn.execute(
+        "SELECT id, name, street, unit, city, state, zip5, phone, root_domain, secondary_values "
+        "FROM prep_source_records WHERE run_id=%s AND website_status='verified' "
+        "AND root_domain IS NOT NULL AND root_domain <> '' "
+        "AND (COALESCE(street,'')='' OR COALESCE(phone,'')='')",
+        (run_id,),
+    ).fetchall()
+    filled = 0
+    with conn.transaction():
+        for r in rows:
+            pages = conn.execute(
+                "SELECT content FROM prep_web_pages WHERE root_domain=%s", (r["root_domain"],)
+            ).fetchall()
+            if not pages:
+                continue
+            text = crawl.extract_text(" ".join((p["content"] or "") for p in pages))
+            anchor = {f: r[f] for f in ("name", "street", "unit", "city", "state", "zip5", "phone")}
+            res = ai.complete(
+                AiRequest(
+                    purpose="site_location",
+                    system=sitecontact.SITE_LOCATION_SYSTEM,
+                    prompt=sitecontact.site_location_prompt(anchor, text),
+                    max_tokens=600,
+                )
+            )
+            conn.execute(
+                "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) VALUES (%s,'site_location',%s,%s,%s)",
+                (run_id, res.model, res.input_tokens + res.output_tokens,
+                 json.dumps({"domain": r["root_domain"], "stage": "client_site_fill"})),
+            )
+            parsed = _parse_json(res.text)
+            decision = sitecontact.decide_site_contact(anchor, parsed)
+            if decision["source"] == sitecontact.SRC_GOOGLE:
+                continue  # nothing usable on the site
+            site = sitecontact._map_site_location((parsed or {}).get("matched") or (parsed or {}).get("location") or {})
+            cand = {
+                "street": cleanup.titlecase_address(site.get("street")) or None,
+                "unit": site.get("unit") or None,
+                "city": cleanup.titlecase_name(site.get("city") or "") or None,
+                "state": cleanup.normalize_state(site.get("state")) or None,
+                "zip5": cleanup.normalize_zip(site.get("zip5")) or None,
+                "phone": cleanup.normalize_phone(site.get("phone")),
+            }
+            sv = client.secondary(r["secondary_values"])
+            if decision["source"] == sitecontact.SRC_WEBSITE:
+                updates = client.fill_blanks(dict(r), cand, "website", sv)
+            else:  # nearest location, no confident match — keep as a secondary value only
+                sv["website"] = {**sv["website"], **{k: v for k, v in cand.items() if v}}
+                updates = {}
+            extra = ", address_status=NULL" if "street" in updates else ""
+            sets = "".join(f", {k}=%s" for k in updates)
+            conn.execute(
+                f"UPDATE prep_source_records SET secondary_values=%s{sets}{extra} WHERE id=%s",
+                (json.dumps(sv), *updates.values(), r["id"]),
+            )
+            if updates:
+                filled += 1
+    log.info("client_site_fill run=%s candidates=%s filled=%s", run_id, len(rows), filled)
+    return filled
+
+
+@register("client_field_values")
+def client_field_values(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """CP-2 provenance: after assembly, record every value seen for each company
+    field (client / places / website) in prep_field_values, with the exported one
+    marked selected. Idempotent per run. Returns rows written."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    comps = conn.execute("SELECT * FROM prep_companies WHERE run_id=%s", (run_id,)).fetchall()
+    written = 0
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM prep_field_values WHERE company_id IN (SELECT id FROM prep_companies WHERE run_id=%s)",
+            (run_id,),
+        )
+        for c in comps:
+            recs = conn.execute(
+                "SELECT sr.* FROM prep_company_links cl JOIN prep_source_records sr ON sr.id = cl.source_record_id "
+                "WHERE cl.company_id=%s ORDER BY sr.created_at, sr.id",
+                (c["id"],),
+            ).fetchall()
+            recs = [dict(r) for r in recs]
+            svs = [client.secondary(r["secondary_values"]) for r in recs]
+            for fv in client.field_value_rows(dict(c), svs, recs):
+                conn.execute(
+                    "INSERT INTO prep_field_values (company_id, field, value, source, collected_at, selected) "
+                    "VALUES (%s,%s,%s,%s,now(),%s)",
+                    (c["id"], fv["field"], fv["value"], fv["source"], fv["selected"]),
+                )
+                written += 1
+    log.info("client_field_values run=%s rows=%s", run_id, written)
+    return written
+
+
+# Client pipeline, in PRD order: clean-up → (contacts, email-domain website,
+# unmapped industries) → Places (fill blanks) → website discovery → crawl → name
+# check → fill blanks from the verified site → website contacts → address check →
+# dedupe + priority → provenance → export.
+_CLIENT_STAGES = (clean_up, client_prepare, client_places, website_discovery, website_crawl, name_check,
+                  client_site_fill, extract_contacts, address_check, assemble_companies, client_field_values)
+
+
+@register("client")
+def client_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """Run the whole client data processor for a run, then export. Sets the run
+    status review/complete like the other tools."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    conn.execute(
+        "UPDATE prep_runs SET status='running', started_at=COALESCE(started_at, now()) WHERE id=%s", (run_id,)
+    )
+    for stage in _CLIENT_STAGES:
+        stage(conn, job)
+    exported = export_run(conn, job)
+    open_reviews = conn.execute(
+        "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open'", (run_id,)
+    ).fetchone()["n"]
+    conn.execute(
+        "UPDATE prep_runs SET status=%s, finished_at=now() WHERE id=%s",
+        ("review" if open_reviews else "complete", run_id),
+    )
+    log.info("client run=%s exported=%s open_reviews=%s", run_id, exported, open_reviews)
     return exported
