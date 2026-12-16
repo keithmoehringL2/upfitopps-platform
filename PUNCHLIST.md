@@ -44,6 +44,37 @@ Add a **contact-type field** on the interaction log to differentiate a phone
 Manager can log in, **see each rep's daily queue**, and **edit/reorder** it as
 needed. Bigger piece: manager-side per-rep queue management UI + gateway methods
 to view and adjust each rep's queue.
+_(Re-requested 2026-12-16: manager sees each rep's outreach queue **for the day**
+and can edit/update it as needed.)_
+
+### F-6 · Manager view & edit of opportunities + loss reason — 🔲 P2
+Managers need to **see, open, and edit opportunities**. Typical use: a manager
+reviews open opportunities *with* a rep and updates them on the spot.
+- Manager-side opportunities list (filterable by rep / status) that opens an
+  opportunity for editing.
+- Editable status: **open → closed won / closed lost**.
+- New **reason for loss** field on `opportunity`, shown/required when status is
+  closed lost (decide: free text vs. a fixed pick-list + "other").
+- Manager edits go through the same gateway/authorization path as rep edits
+  (scoped to the manager's distributor).
+
+### F-7 · Unified login + rep portal, forgot password, bot protection — 🔲 P2
+One **main login page** for everyone; after sign-in, route by role → **manager
+portal** or **rep portal**.
+- **Reps keep the email deep links**: emails still open straight into the account
+  with no login. Logging in is *optional* for reps, not required.
+- Managers can **create rep login credentials and send login details** by email
+  (invite/set-password flow, like manager onboarding).
+- **Forgot password** flow (emailed reset link, expiring single-use token) for
+  all roles.
+- **CAPTCHA-style check + rate limiting / lockout on every sign-in entry point**
+  (login, forgot password, set password) so we never take thousands of attempts.
+  Supersedes the "login rate-limiting" bullet in **B-3**.
+- Depends on **B-1** (email deliverability) for invites and resets.
+
+### F-8 · Management dashboard: new metrics — 🚧 P2
+Add new metrics to the manager dashboard. _In progress (Keith is defining the
+metrics); details to follow._
 
 ---
 
@@ -91,7 +122,7 @@ then count both.
   attempt/parking counter, so replays matter).
 - **Automated isolation/authorization tests** — especially the manufacturer
   aggregate-only read model.
-- **Login rate-limiting** on the auth entry points.
+- **Login rate-limiting** on the auth entry points. _(Now covered by **F-7**.)_
 
 ### B-4 · Follow-up dates computed in UTC — 🔲 P3
 The cadence engine (`addDaysISO`) computes dates in UTC while some display uses

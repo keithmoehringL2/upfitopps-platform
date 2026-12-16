@@ -14,6 +14,15 @@ import { isOutcome } from "@/lib/rep/outcomes";
 
 const IS_DEV = process.env.NODE_ENV !== "production";
 
+/**
+ * Who may work a company record (log outcomes, notes, contacts, opportunities).
+ * Reps are limited to companies they own by the gateway; managers can work any
+ * company in their distributor.
+ */
+function canWorkCompanies(ctx: { role: string }): boolean {
+  return ctx.role === "rep" || ctx.role === "manager";
+}
+
 export type RepLinkState = { error?: string; sent?: boolean; devLink?: string };
 
 /**
@@ -69,8 +78,8 @@ export async function logOutcome(
   formData: FormData,
 ): Promise<LogState> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") {
-    return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) {
+    return { error: "You are not signed in." };
   }
 
   const companyId = String(formData.get("companyId") ?? "");
@@ -99,7 +108,7 @@ export async function logOutcome(
     });
   } catch {
     return {
-      error: "Could not log that — the prospect may not be in your queue.",
+      error: "Could not log that — the company may not be in your scope.",
     };
   }
 
@@ -118,6 +127,8 @@ export async function logOutcome(
   // The client toasts and navigates back to the queue on success (so the toast
   // survives the transition); revalidate so the queue shows the row as worked.
   revalidatePath("/rep");
+  revalidatePath(`/manager/companies/${companyId}`);
+  revalidatePath("/manager/companies");
   return { ok: true, toast };
 }
 
@@ -153,10 +164,11 @@ export async function dismissMessageAction(messageId: string): Promise<RepResult
 
 export async function saveCompanyNotesAction(companyId: string, notes: string): Promise<RepResult> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   try {
     await data.updateCompanyNotes(ctx, companyId, notes);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     return { ok: true };
   } catch {
     return { error: "Could not save notes." };
@@ -175,11 +187,12 @@ export type ContactFields = {
 
 export async function addContactAction(companyId: string, fields: ContactFields): Promise<RepResult & { id?: string }> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   if (!fields.firstName.trim()) return { error: "Enter a first name." };
   try {
     const { id } = await data.addContact(ctx, companyId, fields);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     revalidatePath("/manager");
     return { ok: true, id };
   } catch {
@@ -189,11 +202,12 @@ export async function addContactAction(companyId: string, fields: ContactFields)
 
 export async function updateContactAction(contactId: string, companyId: string, fields: ContactFields): Promise<RepResult> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   if (fields.firstName !== undefined && !fields.firstName.trim()) return { error: "Enter a first name." };
   try {
     await data.updateContact(ctx, contactId, fields);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     revalidatePath("/manager");
     return { ok: true };
   } catch {
@@ -203,10 +217,11 @@ export async function updateContactAction(contactId: string, companyId: string, 
 
 export async function setContactDecisionMakerAction(contactId: string, companyId: string, isDecisionMaker: boolean): Promise<RepResult> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   try {
     await data.setContactDecisionMaker(ctx, contactId, isDecisionMaker);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     revalidatePath("/manager");
     return { ok: true };
   } catch {
@@ -216,10 +231,11 @@ export async function setContactDecisionMakerAction(contactId: string, companyId
 
 export async function removeContactAction(contactId: string, companyId: string): Promise<RepResult> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   try {
     await data.removeContact(ctx, contactId);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     revalidatePath("/manager");
     return { ok: true };
   } catch {
@@ -286,10 +302,11 @@ export type OpportunityFields = { name?: string; amount?: string | null; status?
 
 export async function addOpportunityAction(companyId: string, fields: OpportunityFields): Promise<RepResult & { id?: string }> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   try {
     const { id } = await data.addOpportunity(ctx, companyId, fields);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     revalidatePath("/rep");
     revalidatePath("/manager");
     return { ok: true, id };
@@ -300,10 +317,11 @@ export async function addOpportunityAction(companyId: string, fields: Opportunit
 
 export async function updateOpportunityAction(opportunityId: string, companyId: string, fields: OpportunityFields): Promise<RepResult> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   try {
     await data.updateOpportunity(ctx, opportunityId, fields);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     return { ok: true };
   } catch {
     return { error: "Could not save the opportunity." };
@@ -312,10 +330,11 @@ export async function updateOpportunityAction(opportunityId: string, companyId: 
 
 export async function setOpportunityStatusAction(opportunityId: string, companyId: string, status: "open" | "won" | "lost"): Promise<RepResult> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   try {
     await data.setOpportunityStatus(ctx, opportunityId, status);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     revalidatePath("/rep");
     revalidatePath("/manager");
     return { ok: true };
@@ -326,10 +345,11 @@ export async function setOpportunityStatusAction(opportunityId: string, companyI
 
 export async function removeOpportunityAction(opportunityId: string, companyId: string): Promise<RepResult> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
   try {
     await data.removeOpportunity(ctx, opportunityId);
     revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
     revalidatePath("/rep");
     revalidatePath("/manager");
     return { ok: true };
@@ -342,7 +362,7 @@ export type OpportunityRow = Awaited<ReturnType<typeof data.listOpportunities>>[
 
 export async function listOpportunitiesPageAction(companyId: string, offset: number): Promise<{ ok: true; rows: OpportunityRow[]; total: number } | { ok: false; error: string }> {
   const ctx = await getAuthContext();
-  if (!ctx || ctx.role !== "rep") return { ok: false, error: "You are not signed in as a rep." };
+  if (!ctx || !canWorkCompanies(ctx)) return { ok: false, error: "You are not signed in." };
   try {
     const { rows, total } = await data.listOpportunities(ctx, companyId, { limit: 10, offset });
     return { ok: true, rows, total };
