@@ -23,7 +23,8 @@
     "db:verify": "tsx --env-file=.env.local scripts/verify-isolation.ts",
     "email:test": "tsx --env-file=.env.local scripts/send-daily-email.ts",
     "admin:create": "tsx --env-file=.env.production.local scripts/create-admin.ts",
-    "vercel-build": "drizzle-kit migrate && next build"
+    "vercel-build": "drizzle-kit migrate && next build",
+    "dev:manager": "tsx --env-file=.env.local scripts/create-dev-manager.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.1",

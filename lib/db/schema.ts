@@ -280,6 +280,11 @@ export const company = pgTable(
     // number of quotes recorded — captured on the rep Company Detail screen.
     decisionMaker: jsonb("decision_maker"),
     decisionMakerAt: timestamp("decision_maker_at", { withTimezone: true }),
+    // When a prospect (or open opp) became a customer through a won opportunity.
+    // Null for companies that were never converted — including past customers
+    // brought in by import, which start as customers. Drives the manager
+    // "Prospects converted" report; set once, never cleared.
+    convertedAt: timestamp("converted_at", { withTimezone: true }),
     quoteCount: integer("quote_count").notNull().default(0),
 
     // Geocoding resolved during data prep (Google Place ID + coordinates) so the

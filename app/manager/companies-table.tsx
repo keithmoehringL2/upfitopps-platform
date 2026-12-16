@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { assignCompaniesAction } from "@/lib/manager/actions";
+import { REPORT_VIEWS, isReportView, type ReportFacts, type ReportViewKey } from "@/lib/manager/report-views";
 
 export interface CompanyRow {
   id: string;
@@ -15,6 +17,14 @@ export interface CompanyRow {
   lifecycleState: string;
   suppressed: string | null;
   lastTouchDate: string | null;
+  // Date (YYYY-MM-DD) of the most recent logged activity — what "Last outreach"
+  // shows and sorts by, so it always agrees with the Prospects reports (which
+  // count "never contacted" from logged activity, not the company's stored
+  // last-touch date).
+  lastOutreach: string | null;
+  sourceProgramId: string | null;
+  // Facts the Prospects reports filter on (see lib/manager/report-views.ts).
+  facts: ReportFacts;
 }
 export interface RepOption {
   id: string;
@@ -37,14 +47,23 @@ const FIELD_LABEL: React.CSSProperties = {
   color: "color-mix(in srgb, var(--text) 70%, transparent)",
 };
 
+/** Filters a page can open the table with, e.g. from a Prospects report link. */
+export interface InitialFilters {
+  owner?: string;
+  industry?: string;
+  priority?: string;
+  source?: string; // "distributor" | "vio" | program id
+  view?: string; // a REPORT_VIEWS key
+}
+
 export function CompaniesTable({
   companies,
   reps,
-  initialOwner,
+  initial = {},
 }: {
   companies: CompanyRow[];
   reps: RepOption[];
-  initialOwner?: string;
+  initial?: InitialFilters;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -55,10 +74,14 @@ export function CompaniesTable({
   // Filters
   const [q, setQ] = useState("");
   const [zip, setZip] = useState("");
-  const [owner, setOwner] = useState(initialOwner ?? ""); // "" | "none" | repId
+  const [owner, setOwner] = useState(initial.owner ?? ""); // "" | "none" | repId
   const [status, setStatus] = useState(""); // "" | cold | customer | opp | removed | dnc
-  const [industry, setIndustry] = useState("");
-  const [priority, setPriority] = useState(""); // "" | hi | mid | lo
+  const [industry, setIndustry] = useState(initial.industry ?? "");
+  const [priority, setPriority] = useState(["hi", "mid", "lo"].includes(initial.priority ?? "") ? initial.priority! : ""); // "" | hi | mid | lo
+  // Set only by a report link: the report's company subset, and a source filter
+  // (no dropdown for either; shown as removable chips above the table).
+  const [view, setView] = useState<ReportViewKey | "">(isReportView(initial.view) ? initial.view : "");
+  const [source, setSource] = useState(initial.source ?? "");
   const [sort, setSort] = useState("pri"); // pri | name | last | zip
 
   const repEmail = useMemo(() => new Map(reps.map((r) => [r.id, r.email])), [reps]);
@@ -84,16 +107,20 @@ export function CompaniesTable({
       if (priority === "hi" && pri(c) < 4) return false;
       if (priority === "mid" && (pri(c) < 3 || pri(c) >= 4)) return false;
       if (priority === "lo" && pri(c) >= 3) return false;
+      if (source === "distributor" && c.sourceProgramId) return false;
+      if (source === "vio" && !c.sourceProgramId) return false;
+      if (source && source !== "distributor" && source !== "vio" && c.sourceProgramId !== source) return false;
+      if (view && !REPORT_VIEWS[view].test(c.facts)) return false;
       return true;
     });
     out = [...out].sort((a, b) => {
       if (sort === "name") return a.name.localeCompare(b.name);
       if (sort === "zip") return (a.zip ?? "").localeCompare(b.zip ?? "");
-      if (sort === "last") return (b.lastTouchDate ?? "").localeCompare(a.lastTouchDate ?? "");
+      if (sort === "last") return (b.lastOutreach ?? "").localeCompare(a.lastOutreach ?? "");
       return pri(b) - pri(a);
     });
     return out;
-  }, [companies, q, zip, owner, status, industry, priority, sort]);
+  }, [companies, q, zip, owner, status, industry, priority, source, view, sort]);
 
   const toggle = (id: string) =>
     setSelected((s) => {
@@ -110,10 +137,12 @@ export function CompaniesTable({
       return next;
     });
 
-  const hasFilters = !!(q || zip || owner || status || industry || priority);
+  const hasFilters = !!(q || zip || owner || status || industry || priority || source || view);
   const clearFilters = () => {
-    setQ(""); setZip(""); setOwner(""); setStatus(""); setIndustry(""); setPriority("");
+    setQ(""); setZip(""); setOwner(""); setStatus(""); setIndustry(""); setPriority(""); setSource(""); setView("");
   };
+  const sourceLabel =
+    source === "distributor" ? "Distributor list" : source === "vio" ? "Manufacturer VIO" : source ? "Manufacturer program" : "";
 
   function apply(ownerUserId: string | null) {
     setError("");
@@ -210,6 +239,25 @@ export function CompaniesTable({
         </div>
       </div>
 
+      {/* Report chips: set by a link from a Prospects report. */}
+      {(view || source) && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>From report:</span>
+          {view && (
+            <button type="button" className="tag tag-accent" onClick={() => setView("")} title="Remove this report filter" style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", border: "none", fontFamily: "inherit" }}>
+              <span>{REPORT_VIEWS[view].label}</span>
+              <i className="ph-duotone ph-x" />
+            </button>
+          )}
+          {source && (
+            <button type="button" className="tag tag-accent" onClick={() => setSource("")} title="Remove the source filter" style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", border: "none", fontFamily: "inherit" }}>
+              <span>Source: {sourceLabel}</span>
+              <i className="ph-duotone ph-x" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Bulk action bar — only boxed once a selection exists. */}
       <div
         style={{
@@ -292,7 +340,7 @@ export function CompaniesTable({
                   </td>
                   <td>
                     <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                      <span style={{ fontWeight: 600, color: "var(--accent-700)" }}>{r.name}</span>
+                      <Link href={`/manager/companies/${r.id}`} style={{ fontWeight: 600, color: "var(--accent-700)", textDecoration: "none" }}>{r.name}</Link>
                       <span style={{ fontSize: 12, color: "var(--neutral-700)" }}>{r.city}</span>
                     </div>
                   </td>
@@ -303,7 +351,7 @@ export function CompaniesTable({
                   <td><span className={`tag ${st.cls}`}>{st.label}</span></td>
                   <td>{r.industryPrimary ?? "—"}</td>
                   <td>{r.zip ?? "—"}</td>
-                  <td style={{ fontSize: 14, color: "var(--neutral-800)" }}>{r.lastTouchDate ?? "No outreach"}</td>
+                  <td style={{ fontSize: 14, color: "var(--neutral-800)" }}>{r.lastOutreach ?? "No outreach"}</td>
                 </tr>
               );
             })}

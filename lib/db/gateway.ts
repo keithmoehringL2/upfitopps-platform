@@ -19,6 +19,15 @@ import {
   user,
 } from "./schema";
 import { RESERVED_SUBDOMAINS } from "../tenancy/reserved-slugs";
+import {
+  DEFAULT_RANGE,
+  lastLocalDays,
+  localDay,
+  rangeBounds,
+  startOfLocalDay,
+  sinceForLastDays,
+  type ReportRange,
+} from "../manager/timezone";
 import { parseCsv } from "../import/csv";
 import {
   runDryRun,
@@ -114,11 +123,16 @@ async function writeAudit(
 // A company "has a decision-maker" when it has at least one contact flagged as
 // one — replaces the old `company.decision_maker is not null` check. Correlates
 // to the outer `company` row, so use it inside a select/where over `company`.
-const hasDecisionMakerSql = sql<boolean>`exists (select 1 from ${contact} where ${contact.companyId} = ${company.id} and ${contact.isDecisionMaker})`;
+//
+// Columns are written fully qualified on purpose: in a single-table select
+// Drizzle renders `${company.id}` as a bare "id", which inside the subquery
+// resolves to the inner table's id and the exists() is never true.
+const COMPANY_ID = sql.raw(`"company"."id"`);
+const hasDecisionMakerSql = sql<boolean>`exists (select 1 from "contact" where "contact"."company_id" = ${COMPANY_ID} and "contact"."is_decision_maker")`;
 
 // A company has "won" (converted) when it has at least one won opportunity. Used
 // for the manufacturer conversion KPI — a count only, never an amount.
-const hasWonOpportunitySql = sql<boolean>`exists (select 1 from ${opportunity} where ${opportunity.companyId} = ${company.id} and ${opportunity.status} = 'won')`;
+const hasWonOpportunitySql = sql<boolean>`exists (select 1 from "opportunity" where "opportunity"."company_id" = ${COMPANY_ID} and "opportunity"."status" = 'won')`;
 
 /** Fetch the distributor's current data the import dry-run validates against. */
 async function buildImportContext(distributorId: string): Promise<DryRunContext> {
@@ -348,6 +362,36 @@ function cleanAmount(v: string | number | null | undefined): string | null {
   const n = parseFloat(String(v).replace(/[^0-9.-]/g, ""));
   return Number.isFinite(n) ? n.toFixed(2) : null;
 }
+/** Manager Prospects-module filters (see prospectFilterConds). */
+export type ProspectFilters = {
+  industry?: string;
+  ownerUserId?: string;
+  priority?: "hi" | "mid" | "lo";
+  source?: string;
+};
+
+/**
+ * Company-level WHERE conditions for the Prospects module filters, scoped to the
+ * distributor. `ownerUserId` "none" = unassigned; `priority` bands match the
+ * Companies table (hi ≥ 4.0, mid 3.0–3.9, lo < 3.0 or unscored); `source` is
+ * "distributor" (no program), "vio" (any program) or a program id. Malformed
+ * ids from the URL are ignored rather than allowed to error the uuid cast.
+ */
+function prospectFilterConds(distributorId: string, filters: ProspectFilters) {
+  const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v);
+  const conds = [eq(company.distributorId, distributorId)];
+  if (filters.industry) conds.push(eq(company.industryPrimary, filters.industry));
+  if (filters.ownerUserId === "none") conds.push(isNull(company.ownerUserId));
+  else if (filters.ownerUserId && isUuid(filters.ownerUserId)) conds.push(eq(company.ownerUserId, filters.ownerUserId));
+  if (filters.priority === "hi") conds.push(gte(company.priorityScore, "4"));
+  if (filters.priority === "mid") conds.push(and(gte(company.priorityScore, "3"), lt(company.priorityScore, "4"))!);
+  if (filters.priority === "lo") conds.push(or(isNull(company.priorityScore), lt(company.priorityScore, "3"))!);
+  if (filters.source === "distributor") conds.push(isNull(company.sourceProgramId));
+  else if (filters.source === "vio") conds.push(isNotNull(company.sourceProgramId));
+  else if (filters.source && isUuid(filters.source)) conds.push(eq(company.sourceProgramId, filters.source));
+  return conds;
+}
+
 function startOfTodayUTC(): Date {
   const d = new Date();
   d.setUTCHours(0, 0, 0, 0);
@@ -1485,6 +1529,29 @@ export const data = {
   },
 
   /**
+   * Manager Companies tab: per-company facts the Prospects reports filter on,
+   * so a report can open the Companies list with the same companies selected.
+   * Definitions match getProspectFunnel.
+   */
+  async listCompanyReportFacts(ctx: AuthContext) {
+    const distributorId = requireManager(ctx);
+    const db = getDb();
+    return db
+      .select({
+        id: company.id,
+        sourceProgramId: company.sourceProgramId,
+        convertedAt: company.convertedAt,
+        hasDm: hasDecisionMakerSql,
+        hasOpp: sql<boolean>`exists (select 1 from "opportunity" where "opportunity"."company_id" = ${COMPANY_ID})`,
+        attempted: sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in ('no_answer','voicemail','gatekeeper','decision_maker'))`,
+        contacted: sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in ('gatekeeper','decision_maker'))`,
+        lastActivityAt: sql<string | null>`(select max("interaction"."created_at") from "interaction" where "interaction"."company_id" = ${COMPANY_ID})`,
+      })
+      .from(company)
+      .where(eq(company.distributorId, distributorId));
+  },
+
+  /**
    * A rep's cold prospecting queue: companies they own that aren't scheduled
    * elsewhere — never-contacted, plus parked prospects whose cooldown has
    * expired. Rep-set promises and pending No-Contact Retries live in the
@@ -2297,15 +2364,21 @@ export const data = {
 
     const patch: Partial<typeof company.$inferInsert> = { updatedAt: new Date() };
     if (opps.some((o) => o.status === "won")) {
+      // A prospect/opp winning its first deal is a conversion; an existing
+      // (e.g. imported) customer winning another is not.
+      if (co.lifecycleState !== "customer") patch.convertedAt = new Date();
       patch.lifecycleState = "customer";
       patch.nextEligibleDate = null;
       if (co.touchIntervalDays == null) { patch.touchIntervalDays = 90; patch.lastTouchDate = todayISO(); }
+    } else if (co.lifecycleState === "customer") {
+      // Already a customer by other means (import, prior won) — leave it be,
+      // even with a new open opportunity: a past customer with an open deal is
+      // still a customer, not an "opp" (which would later drop to prospect if
+      // the deal is lost, or count as a new conversion if it's won).
+      return;
     } else if (opps.some((o) => o.status === "open")) {
       patch.lifecycleState = "opp";
       patch.nextEligibleDate = null;
-    } else if (co.lifecycleState === "customer") {
-      // Already a customer by other means (import, prior won) — leave it be.
-      return;
     } else {
       // No open/won: all lost, or the last opp was deleted. Back to Prospects.
       patch.lifecycleState = "prospect";
@@ -2624,17 +2697,27 @@ export const data = {
 
   // ───────────────────────── Manager: overview, team, settings ─────────────
 
-  /** Lead funnel + team/per-rep performance for the manager Overview. */
-  async getManagerOverview(ctx: AuthContext, period: "today" | "week" | "month") {
+  /**
+   * Lead funnel + team/per-rep performance for the manager dashboard and the
+   * Team activity module. Team activity can narrow it to one rep and/or to
+   * activity on prospects vs past customers; "Today" and the daily series use
+   * the manager's local days (`tz`). With no filters the funnel is unchanged.
+   */
+  async getManagerOverview(
+    ctx: AuthContext,
+    period: "today" | "week" | "month",
+    filters: { repId?: string; type?: "prospect" | "customer" } = {},
+    tz = "UTC",
+  ) {
     const distributorId = requireManager(ctx);
     const db = getDb();
     const workingDays = { today: 1, week: 5, month: 22 }[period];
     const since =
       period === "today"
-        ? startOfTodayUTC()
+        ? startOfLocalDay(localDay(new Date(), tz), tz)
         : new Date(Date.now() - (period === "week" ? 7 : 30) * 86_400_000);
 
-    const [companies, acts, reps] = await Promise.all([
+    const [allCompanies, allActs, allReps] = await Promise.all([
       db
         .select({
           id: company.id,
@@ -2657,9 +2740,35 @@ export const data = {
       this.listReps(ctx),
     ]);
 
+    // Type filter: past customers vs everything else (prospects, incl. those
+    // with an open opportunity). Rep filter: that rep's activity & companies.
+    const companies = filters.type
+      ? allCompanies.filter((c) => (c.lifecycleState === "customer") === (filters.type === "customer"))
+      : allCompanies;
+    const inType = new Set(companies.map((c) => c.id));
+    const acts = allActs.filter(
+      (a) => (!filters.type || inType.has(a.companyId)) && (!filters.repId || a.repUserId === filters.repId),
+    );
+    const reps = filters.repId ? allReps.filter((r) => r.id === filters.repId) : allReps;
+
     const isAttempt = (o: string) =>
       ["no_answer", "voicemail", "gatekeeper", "decision_maker"].includes(o);
     const isContact = (o: string) => ["gatekeeper", "decision_maker"].includes(o);
+
+    // Daily attempts, last 14 local days: total attempts and unique companies.
+    const fortnight = lastLocalDays(14, tz);
+    const recentAttempts = acts
+      .filter((a) => isAttempt(a.outcome))
+      .map((a) => ({ ...a, day: localDay(a.createdAt, tz) }))
+      .filter((a) => fortnight.includes(a.day));
+    const daily = {
+      days: fortnight.map((date) => {
+        const d = recentAttempts.filter((a) => a.day === date);
+        return { date, attempts: d.length, companies: new Set(d.map((a) => a.companyId)).size };
+      }),
+      totals: { attempts: recentAttempts.length, companies: new Set(recentAttempts.map((a) => a.companyId)).size },
+    };
+
     const byCompany = new Map<string, typeof acts>();
     for (const a of acts) {
       const arr = byCompany.get(a.companyId) ?? [];
@@ -2725,6 +2834,7 @@ export const data = {
         opportunities,
       },
       perRep,
+      daily,
       team: {
         ...team,
         attainment: teamDenom ? Math.round((team.attempts / teamDenom) * 100) : null,
@@ -2732,6 +2842,439 @@ export const data = {
       },
       period,
       workingDays,
+    };
+  },
+
+  /**
+   * Prospects module: the lead-breakdown funnel, narrowed by optional filters.
+   * `ownerUserId` "none" means unassigned; `priority` uses the same bands as the
+   * Companies table (hi ≥ 4.0, mid 3.0–3.9, lo < 3.0 or unscored). Also returns
+   * the distributor's industries and reps to populate the filter controls.
+   */
+  async getProspectFunnel(
+    ctx: AuthContext,
+    filters: ProspectFilters,
+    tz = "UTC", // daily chart buckets by calendar day in this zone
+  ) {
+    const distributorId = requireManager(ctx);
+    const db = getDb();
+
+    // No lifecycle condition here: customers are fetched too so converted
+    // prospects can be counted; the funnel itself uses only non-customers.
+    const conds = prospectFilterConds(distributorId, filters);
+
+    const attemptedSql = sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in ('no_answer','voicemail','gatekeeper','decision_maker'))`;
+    const contactedSql = sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in ('gatekeeper','decision_maker'))`;
+
+    // Last 7 local days, today included.
+    const week = lastLocalDays(7, tz);
+    const since7 = sinceForLastDays(7);
+    const [allRows, industries, reps, programs, weekAttempts] = await Promise.all([
+      db
+        .select({
+          ownerUserId: company.ownerUserId,
+          lifecycleState: company.lifecycleState,
+          convertedAt: company.convertedAt,
+          hasOpp: sql<boolean>`exists (select 1 from "opportunity" where "opportunity"."company_id" = ${COMPANY_ID})`,
+          hasDm: hasDecisionMakerSql,
+          attempted: attemptedSql,
+          contacted: contactedSql,
+          lastActivityAt: sql<string | null>`(select max("interaction"."created_at") from "interaction" where "interaction"."company_id" = ${COMPANY_ID})`,
+        })
+        .from(company)
+        .where(and(...conds)),
+      db
+        .selectDistinct({ industry: company.industryPrimary })
+        .from(company)
+        .where(and(eq(company.distributorId, distributorId), isNotNull(company.industryPrimary)))
+        .orderBy(company.industryPrimary),
+      this.listReps(ctx),
+      // Programs that actually sourced companies for this distributor.
+      db
+        .selectDistinct({ id: manufacturerProgram.id, name: manufacturerProgram.name })
+        .from(company)
+        .innerJoin(manufacturerProgram, eq(manufacturerProgram.id, company.sourceProgramId))
+        .where(eq(company.distributorId, distributorId))
+        .orderBy(manufacturerProgram.name),
+      // Attempts this week on prospects matching the filters.
+      db
+        .select({ companyId: interaction.companyId, createdAt: interaction.createdAt })
+        .from(interaction)
+        .innerJoin(company, eq(company.id, interaction.companyId))
+        .where(
+          and(
+            ...conds,
+            sql`${company.lifecycleState} <> 'customer'`,
+            gte(interaction.createdAt, since7),
+            inArray(interaction.outcome, ["no_answer", "voicemail", "gatekeeper", "decision_maker"]),
+          ),
+        ),
+    ]);
+
+    // Per day: total attempts, and unique companies attempted that day.
+    const inWeek = weekAttempts
+      .map((a) => ({ ...a, day: localDay(a.createdAt, tz) }))
+      .filter((a) => week.includes(a.day));
+    const dailyAttempts = week.map((date) => {
+      const today = inWeek.filter((a) => a.day === date);
+      return { date, attempts: today.length, companies: new Set(today.map((a) => a.companyId)).size };
+    });
+    const weekTotals = { attempts: inWeek.length, companies: new Set(inWeek.map((a) => a.companyId)).size };
+
+    const rows = allRows.filter((c) => c.lifecycleState !== "customer");
+    const converted = allRows.filter((c) => c.convertedAt != null).length;
+    const poolTotal = rows.length;
+    const unassigned = rows.filter((c) => !c.ownerUserId).length;
+    return {
+      funnel: {
+        poolTotal,
+        assigned: poolTotal - unassigned,
+        unassigned,
+        attempted: rows.filter((c) => c.attempted).length,
+        contacted: rows.filter((c) => c.contacted).length,
+        decisionMakers: rows.filter((c) => c.hasDm).length,
+        opportunities: rows.filter((c) => c.lifecycleState === "opp").length,
+      },
+      // Recency of any logged activity: active < 60 days, inactive ≥ 60 days,
+      // never = no interaction on the company at all.
+      activityStatus: (() => {
+        const cutoff = Date.now() - 60 * 86_400_000;
+        let active = 0, inactive = 0, never = 0;
+        for (const c of rows) {
+          if (!c.lastActivityAt) never++;
+          else if (new Date(c.lastActivityAt).getTime() >= cutoff) active++;
+          else inactive++;
+        }
+        return { active, inactive, never };
+      })(),
+      // Share-of-base figures for the circle charts. The first three are out of
+      // current prospects; "converted" is out of everyone who entered as a
+      // prospect (current prospects + those since converted to customers).
+      rates: {
+        decisionMakers: { n: rows.filter((c) => c.hasDm).length, of: poolTotal },
+        neverContacted: { n: rows.filter((c) => !c.lastActivityAt).length, of: poolTotal },
+        withOpportunity: { n: rows.filter((c) => c.hasOpp).length, of: poolTotal },
+        converted: { n: converted, of: poolTotal + converted },
+      },
+      industries: industries.map((i) => i.industry!).filter(Boolean),
+      reps: reps.map((r) => ({ id: r.id, email: r.email })),
+      programs,
+      dailyAttempts,
+      weekTotals,
+    };
+  },
+
+  /** Options for the module filter bars: industries and active reps. */
+  async getFilterOptions(ctx: AuthContext) {
+    const distributorId = requireManager(ctx);
+    const db = getDb();
+    const [industries, reps] = await Promise.all([
+      db
+        .selectDistinct({ industry: company.industryPrimary })
+        .from(company)
+        .where(and(eq(company.distributorId, distributorId), isNotNull(company.industryPrimary)))
+        .orderBy(company.industryPrimary),
+      this.listReps(ctx),
+    ]);
+    return {
+      industries: industries.map((i) => i.industry!).filter(Boolean),
+      reps: reps.map((r) => ({ id: r.id, email: r.email })),
+    };
+  },
+
+  /**
+   * Open opportunities for a manager module list, one page at a time: on
+   * prospect companies (Prospects module) or customers (Customers module),
+   * narrowed by the module's filters and sorted by company, amount or opened.
+   */
+  async listModuleOpenOpportunities(
+    ctx: AuthContext,
+    scope: "prospects" | "customers",
+    filters: ProspectFilters,
+    page: number,
+    sort: { by: "company" | "amount" | "opened"; dir: "asc" | "desc" } = { by: "opened", dir: "desc" },
+    pageSize = 25,
+  ) {
+    const distributorId = requireManager(ctx);
+    const db = getDb();
+    const where = and(
+      ...prospectFilterConds(distributorId, filters),
+      scope === "customers"
+        ? eq(company.lifecycleState, "customer")
+        : sql`${company.lifecycleState} <> 'customer'`,
+      eq(opportunity.distributorId, distributorId),
+      eq(opportunity.status, "open"),
+    );
+    const [{ total }] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(opportunity)
+      .innerJoin(company, eq(company.id, opportunity.companyId))
+      .where(where);
+    const pageCount = Math.max(1, Math.ceil(total / pageSize));
+    page = Math.min(Math.max(1, page), pageCount); // clamp a stale/out-of-range page
+    const rows = await db
+        .select({
+          id: opportunity.id,
+          name: opportunity.name,
+          amount: opportunity.amount,
+          createdAt: opportunity.createdAt,
+          companyId: company.id,
+          companyName: company.name,
+          ownerEmail: user.email,
+        })
+        .from(opportunity)
+        .innerJoin(company, eq(company.id, opportunity.companyId))
+        .leftJoin(user, eq(user.id, opportunity.ownerUserId))
+        .where(where)
+        .orderBy(
+          // Blank amounts always sort last; id breaks ties so pages are stable.
+          sort.by === "company"
+            ? sql`lower(${company.name}) ${sql.raw(sort.dir)}`
+            : sort.by === "amount"
+              ? sql`${opportunity.amount} ${sql.raw(sort.dir)} nulls last`
+              : sql`${opportunity.createdAt} ${sql.raw(sort.dir)}`,
+          opportunity.id,
+        )
+        .limit(pageSize)
+        .offset((page - 1) * pageSize);
+    return {
+      rows: rows.map((r) => ({ ...r, amount: r.amount == null ? null : Number(r.amount) })),
+      total,
+      page,
+      pageSize,
+      pageCount,
+    };
+  },
+
+  /**
+   * Data for the manager dashboard's Customers and Opportunities modules (the
+   * Prospects and Team activity modules read getManagerOverview). One pass over
+   * the distributor's opportunities, customers and the last 14 days of activity.
+   */
+  async getManagerDashboardData(
+    ctx: AuthContext,
+    customerFilters: ProspectFilters = {},
+    tz = "UTC",
+    // Opportunities-module filters: past customers vs prospects, and the
+    // opportunity's owner ("none" = unassigned).
+    oppFilters: { type?: "customer" | "prospect"; ownerUserId?: string } = {},
+    // Window for the "in range" headline numbers (Customers + Opportunities).
+    range: ReportRange = DEFAULT_RANGE,
+  ) {
+    const distributorId = requireManager(ctx);
+    const db = getDb();
+    // Team activity daily chart: last 14 calendar days in the manager's zone.
+    const fortnight = lastLocalDays(14, tz);
+    const since14 = sinceForLastDays(14);
+
+    const bounds = rangeBounds(range, tz);
+    const inRange = (t: Date) => t >= bounds.start && t < bounds.end;
+    // Activity is fetched back far enough for both the range and the 7-day chart.
+    const actsSince = new Date(Math.min(bounds.start.getTime(), sinceForLastDays(7).getTime()));
+    const [opps, customers, recentActs, reps, actsRecent] = await Promise.all([
+      db
+        .select({
+          id: opportunity.id,
+          name: opportunity.name,
+          amount: opportunity.amount,
+          status: opportunity.status,
+          closeDate: opportunity.closeDate,
+          createdAt: opportunity.createdAt,
+          ownerUserId: opportunity.ownerUserId,
+          companyId: opportunity.companyId,
+          companyName: company.name,
+          lifecycleState: company.lifecycleState,
+          convertedAt: company.convertedAt,
+        })
+        .from(opportunity)
+        .innerJoin(company, eq(company.id, opportunity.companyId))
+        .where(eq(opportunity.distributorId, distributorId))
+        .orderBy(desc(opportunity.createdAt)),
+      db
+        .select({
+          id: company.id,
+          name: company.name,
+          city: company.city,
+          ownerUserId: company.ownerUserId,
+          lastTouchDate: company.lastTouchDate,
+          touchIntervalDays: company.touchIntervalDays,
+          lifecycleState: company.lifecycleState,
+          won: hasWonOpportunitySql,
+        })
+        .from(company)
+        .where(
+          and(
+            // Customers-module filters (industry / sales rep) narrow every
+            // customer figure below; opportunities & activity are unaffected.
+            ...prospectFilterConds(distributorId, customerFilters),
+            or(eq(company.lifecycleState, "customer"), hasWonOpportunitySql),
+          ),
+        )
+        .orderBy(company.name),
+      db
+        .select({ outcome: interaction.outcome, createdAt: interaction.createdAt })
+        .from(interaction)
+        .where(and(eq(interaction.distributorId, distributorId), gte(interaction.createdAt, since14))),
+      this.listReps(ctx),
+      // Logged activity for the range / 7-day chart (narrowed to customers below).
+      db
+        .select({ companyId: interaction.companyId, createdAt: interaction.createdAt })
+        .from(interaction)
+        .where(and(eq(interaction.distributorId, distributorId), gte(interaction.createdAt, actsSince))),
+    ]);
+
+    const repEmail = new Map(reps.map((r) => [r.id, r.email]));
+
+    // Opportunities
+    // Type: a past-customer opportunity is one opened while the company was
+    // already a customer; everything else (incl. the deal that converted a
+    // prospect) is a prospect opportunity.
+    const oppRows = opps
+      .map(({ lifecycleState, convertedAt, ...o }) => ({
+        ...o,
+        type: (lifecycleState === "customer" && (!convertedAt || o.createdAt >= convertedAt)
+          ? "customer"
+          : "prospect") as "customer" | "prospect",
+        amount: o.amount == null ? null : Number(o.amount),
+        ownerEmail: o.ownerUserId ? repEmail.get(o.ownerUserId) ?? null : null,
+      }))
+      .filter((o) => !oppFilters.type || o.type === oppFilters.type)
+      .filter((o) =>
+        !oppFilters.ownerUserId
+          ? true
+          : oppFilters.ownerUserId === "none"
+            ? !o.ownerUserId
+            : o.ownerUserId === oppFilters.ownerUserId,
+      );
+    const open = oppRows.filter((o) => o.status === "open");
+    const closed = oppRows
+      .filter((o) => o.status !== "open")
+      .sort((a, b) => (b.closeDate ?? "").localeCompare(a.closeDate ?? ""));
+    const won = closed.filter((o) => o.status === "won");
+    const lost = closed.filter((o) => o.status === "lost");
+
+    // First won date per (filtered) customer → "new customers" by month.
+    const customerIdSet = new Set(customers.map((c) => c.id));
+    const firstWon = new Map<string, string>();
+    for (const o of won) {
+      if (!o.closeDate || !customerIdSet.has(o.companyId)) continue;
+      const prev = firstWon.get(o.companyId);
+      if (!prev || o.closeDate < prev) firstWon.set(o.companyId, o.closeDate);
+    }
+    const months: { key: string; label: string; n: number }[] = [];
+    const now = new Date();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      months.push({
+        key: d.toISOString().slice(0, 7),
+        label: d.toLocaleString("en-US", { month: "short", timeZone: "UTC" }),
+        n: 0,
+      });
+    }
+    for (const date of firstWon.values()) {
+      const m = months.find((x) => x.key === date.slice(0, 7));
+      if (m) m.n++;
+    }
+
+    // Customers metrics.
+    // In cadence: last touch within the customer's check-in interval — the
+    // complement of the rep app's "check-in due" list (listFollowUps). Only
+    // customers with an interval have a cadence.
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const withCadence = customers.filter((c) => c.touchIntervalDays != null);
+    const inCadence = withCadence.filter(
+      (c) => c.lastTouchDate != null && addDaysFromISO(c.lastTouchDate, c.touchIntervalDays as number) > todayStr,
+    ).length;
+    // Customers with an opportunity created in the range (any status).
+    const newOppCustomersInRange = new Set(
+      opps.filter((o) => customerIdSet.has(o.companyId) && inRange(o.createdAt)).map((o) => o.companyId),
+    ).size;
+    // Logged activity on (filtered) customers in the range: how many were
+    // contacted at all, and how many activities were logged in total.
+    const customerActs = actsRecent.filter((a) => customerIdSet.has(a.companyId));
+    const customerActsInRange = customerActs.filter((a) => inRange(a.createdAt));
+    const contactedInRange = new Set(customerActsInRange.map((a) => a.companyId)).size;
+    const activityInRange = customerActsInRange.length;
+    // Customers 7-day chart: activities per local day, and unique customers
+    // contacted that day (any logged activity, like the figures above).
+    const week = lastLocalDays(7, tz);
+    // Per local day over the last 7: activities logged, and unique companies.
+    const weekSeries = (acts: { companyId: string; createdAt: Date }[]) => {
+      const inWeek = acts
+        .map((a) => ({ ...a, day: localDay(a.createdAt, tz) }))
+        .filter((a) => week.includes(a.day));
+      return {
+        days: week.map((date) => {
+          const day = inWeek.filter((a) => a.day === date);
+          return { date, attempts: day.length, companies: new Set(day.map((a) => a.companyId)).size };
+        }),
+        totals: { attempts: inWeek.length, companies: new Set(inWeek.map((a) => a.companyId)).size },
+      };
+    };
+    const customerWeek = weekSeries(customerActs);
+    const dailyActivity = customerWeek.days;
+    const weekActivity = customerWeek.totals;
+    // Opportunities 7-day chart: activity on companies that currently have an
+    // open opportunity (matching the Opportunities filters).
+    const openCompanyIds = new Set(open.map((o) => o.companyId));
+    const openOppWeek = weekSeries(actsRecent.filter((a) => openCompanyIds.has(a.companyId)));
+
+    // Team activity: attempts per day for the last 14 days.
+    const isAttempt = (o: string) =>
+      ["no_answer", "voicemail", "gatekeeper", "decision_maker"].includes(o);
+    const days = fortnight.map((date) => ({ date, attempts: 0 }));
+    for (const a of recentActs) {
+      if (!isAttempt(a.outcome)) continue;
+      const d = days.find((x) => x.date === localDay(a.createdAt, tz));
+      if (d) d.attempts++;
+    }
+
+    return {
+      opportunities: {
+        open,
+        closed,
+        openCount: open.length,
+        openAmount: open.reduce((t, o) => t + (o.amount ?? 0), 0),
+        wonCount: won.length,
+        wonAmount: won.reduce((t, o) => t + (o.amount ?? 0), 0),
+        lostCount: lost.length,
+        // Closed in the range (by close date, a local calendar day).
+        ...(() => {
+          const recent = (list: typeof won) =>
+            list.filter((o) => o.closeDate != null && o.closeDate >= bounds.fromDay && o.closeDate < bounds.toDay);
+          const wonIn = recent(won);
+          return {
+            wonCountInRange: wonIn.length,
+            wonAmountInRange: wonIn.reduce((t, o) => t + (o.amount ?? 0), 0),
+            lostCountInRange: recent(lost).length,
+            // Opportunities created in the range (any status), after filters.
+            newCountInRange: oppRows.filter((o) => inRange(o.createdAt)).length,
+          };
+        })(),
+        weekActivity: openOppWeek,
+        winRate: won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : null,
+      },
+      range: { key: range, label: bounds.label },
+      customers: {
+        rows: customers.map((c) => ({
+          ...c,
+          ownerEmail: c.ownerUserId ? repEmail.get(c.ownerUserId) ?? null : null,
+          firstWonDate: firstWon.get(c.id) ?? null,
+        })),
+        total: customers.length,
+        wonThroughProgram: customers.filter((c) => c.won).length,
+        newByMonth: months,
+        withCadence: withCadence.length,
+        inCadence,
+        pastCadence: withCadence.length - inCadence,
+        noCadence: customers.length - withCadence.length,
+        newOppCustomersInRange,
+        contactedInRange,
+        activityInRange,
+        dailyActivity,
+        weekActivity,
+      },
+      activity: { days },
     };
   },
 

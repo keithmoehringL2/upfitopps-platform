@@ -2,6 +2,7 @@ import Link from "next/link";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { BrandMark } from "@/app/brand-mark";
 import { UserMenu } from "./user-menu";
+import { TimezoneSync } from "./timezone-sync";
 
 // Shared manager chrome: branded top bar + nav, matching the Manager desktop
 // prototype. Each page passes its active tab and content.
@@ -22,9 +23,10 @@ export function ManagerShell({
   active: "overview" | "companies" | "messages" | "settings";
   children: React.ReactNode;
 }) {
-  // Settings lives in the account menu, not the nav bar.
+  // Settings lives in the account menu, not the nav bar. "Dashboard" is the
+  // module hub at /manager; its module pages also mark this tab active.
   const tabs = [
-    { key: "overview", label: "Overview", href: "/manager" },
+    { key: "overview", label: "Dashboard", href: "/manager" },
     { key: "companies", label: "Companies", href: "/manager/companies" },
     { key: "messages", label: "Messages", href: "/manager/messages" },
   ] as const;
@@ -75,6 +77,7 @@ export function ManagerShell({
         </div>
       </header>
 
+      <TimezoneSync />
       <main style={{ maxWidth: 1320, margin: "0 auto", padding: "40px 32px 120px", display: "flex", flexDirection: "column", gap: 28 }}>
         {children}
       </main>

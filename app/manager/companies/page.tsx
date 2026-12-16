@@ -8,18 +8,24 @@ import { CompaniesTable } from "../companies-table";
 export default async function ManagerCompaniesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ owner?: string }>;
+  searchParams: Promise<{ owner?: string; industry?: string; priority?: string; source?: string; view?: string }>;
 }) {
-  const { owner } = await searchParams;
+  // Filters arrive from rep links and Prospects-report links (see
+  // lib/manager/report-views.ts); the table applies them on first render.
+  const initial = await searchParams;
   const ctx = await requireRole("manager");
-  const [companies, reps, distributor, user] = await Promise.all([
+  const [companies, facts, reps, distributor, user] = await Promise.all([
     data.listCompanies(ctx),
+    data.listCompanyReportFacts(ctx),
     data.listReps(ctx),
     data.getDistributorById(ctx.distributorId!),
     getCurrentUser(),
   ]);
 
-  const rows = companies.map((c) => ({
+  const factsById = new Map(facts.map((f) => [f.id, f]));
+  const rows = companies.map((c) => {
+    const f = factsById.get(c.id);
+    return {
     id: c.id,
     name: c.name,
     city: c.city,
@@ -30,7 +36,21 @@ export default async function ManagerCompaniesPage({
     lifecycleState: c.lifecycleState,
     suppressed: c.suppressed,
     lastTouchDate: c.lastTouchDate,
-  }));
+    lastOutreach: f?.lastActivityAt ? new Date(f.lastActivityAt).toISOString().slice(0, 10) : null,
+    sourceProgramId: c.sourceProgramId,
+    facts: {
+      lifecycleState: c.lifecycleState,
+      attempted: !!f?.attempted,
+      contacted: !!f?.contacted,
+      hasDm: !!f?.hasDm,
+      hasOpp: !!f?.hasOpp,
+      lastActivityAt: f?.lastActivityAt ?? null,
+      convertedAt: f?.convertedAt ?? null,
+      touchIntervalDays: c.touchIntervalDays,
+      lastTouchDate: c.lastTouchDate,
+    },
+    };
+  });
 
   return (
     <ManagerShell
@@ -44,7 +64,7 @@ export default async function ManagerCompaniesPage({
       <CompaniesTable
         companies={rows}
         reps={reps.map((r) => ({ id: r.id, email: r.email }))}
-        initialOwner={owner}
+        initial={initial}
       />
     </ManagerShell>
   );
