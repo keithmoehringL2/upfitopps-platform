@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type CSSProperties } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useTransition, type CSSProperties } from "react";
 
 import {
   commitSpotCheckAction,
@@ -15,6 +15,73 @@ import {
 } from "@/lib/prep/panel-actions";
 
 interface Distributor { id: string; name: string; }
+
+// ── floating website panel ──────────────────────────────────────────────────
+// "Open website" shows the site in a panel docked to the right of the screen, so
+// the reviewer can check it next to the card without leaving the page. Many sites
+// refuse to be shown inside another page (X-Frame-Options / CSP); for those the
+// panel stays blank and "Open in new tab" is one click away. Cmd/Ctrl-click on
+// the button still opens a new tab directly.
+type OpenSite = (url: string, label?: string) => void;
+const SitePanelContext = createContext<OpenSite | null>(null);
+
+function OpenSiteButton({ url, label }: { url: string; label?: string }) {
+  const open = useContext(SitePanelContext);
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="btn"
+      style={{ fontSize: 13, textDecoration: "none", whiteSpace: "nowrap" }}
+      onClick={(e) => {
+        if (!open || e.metaKey || e.ctrlKey || e.shiftKey) return; // new tab as usual
+        e.preventDefault();
+        open(url, label);
+      }}
+    >
+      Open website ↗
+    </a>
+  );
+}
+
+const SITE_PANEL_WIDTH = "min(48vw, 780px)";
+
+function SitePanel({ site, onClose }: { site: { url: string; label?: string }; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <aside
+      style={{
+        position: "fixed", top: 0, right: 0, bottom: 0, width: SITE_PANEL_WIDTH, zIndex: 50,
+        display: "flex", flexDirection: "column", background: "#fff",
+        borderLeft: "1px solid var(--divider)", boxShadow: "-8px 0 24px rgba(0,0,0,0.12)",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderBottom: "1px solid var(--divider)" }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {site.label && <div style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{site.label}</div>}
+          <div style={{ fontSize: 12, color: "var(--neutral-600)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{site.url}</div>
+        </div>
+        <a href={site.url} target="_blank" rel="noopener noreferrer" className="btn" style={{ fontSize: 12, textDecoration: "none", whiteSpace: "nowrap" }}>Open in new tab ↗</a>
+        <button className="btn" style={{ fontSize: 12 }} onClick={onClose} aria-label="Close website panel">Close ✕</button>
+      </div>
+      <div style={{ fontSize: 12, color: "var(--neutral-600)", padding: "6px 12px", background: "var(--neutral-100, #f5f5f4)" }}>
+        Blank or &ldquo;refused to connect&rdquo;? That site doesn&rsquo;t allow being shown here — use Open in new tab.
+      </div>
+      <iframe
+        key={site.url}
+        src={site.url}
+        title={site.label ? `${site.label} website` : "Company website"}
+        referrerPolicy="no-referrer"
+        style={{ flex: 1, width: "100%", border: 0 }}
+      />
+    </aside>
+  );
+}
 
 const ENTITY_LABELS: Record<string, string> = {
   person: "Individual / person",
@@ -198,7 +265,7 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
         <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
           <InlineField value={co.website} onChange={(v) => setField("website", v)} placeholder="website" style={{ fontSize: 13, color: "var(--accent-700)", minWidth: 200, textAlign: "right" }} />
           {item.link && (
-            <a href={item.link} target="_blank" rel="noopener noreferrer" className="btn" style={{ fontSize: 13, textDecoration: "none", whiteSpace: "nowrap" }}>Open website ↗</a>
+            <OpenSiteButton url={item.link} label={co.name || c?.name || undefined} />
           )}
         </div>
       </div>
@@ -275,6 +342,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
   const [drafts, setDrafts] = useState<Record<string, Partial<Record<ReviewCompanyField, string>>>>({}); // by company id
   const [savedCo, setSavedCo] = useState<Record<string, boolean>>({}); // by company id
   const [pending, start] = useTransition();
+  const [site, setSite] = useState<{ url: string; label?: string } | null>(null);
 
   useEffect(() => {
     start(async () => {
@@ -291,18 +359,23 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
   };
   const selectedProcessing = runId ? isProcessing(runId) : false;
 
+  // The "unknown abbreviations" list (M2) isn't actionable for the reviewer, so
+  // it is left out of the panel. The worker still records it.
+  const reviewable = (list: ReviewItem[]) =>
+    list.filter((it) => String(((it.payload ?? {}) as Payload).kind ?? "") !== "vio_abbreviations");
+
   function loadItems(id: string) {
     setRunId(id); setMsg(null); setTypeFilter("");
     if (isProcessing(id)) { setItems([]); return; }
     start(async () => {
       await ensureContactSpotCheckAction(id); // M5: top 10% by priority with contacts
-      setItems(await listReviewItemsAction(id));
+      setItems(reviewable(await listReviewItemsAction(id)));
     });
   }
 
   function reloadItems() {
     if (!runId) return;
-    start(async () => { setItems(await listReviewItemsAction(runId)); setMsg(null); });
+    start(async () => { setItems(reviewable(await listReviewItemsAction(runId))); setMsg(null); });
   }
 
   function resolve(item: ReviewItem, decision: "resolved" | "skipped", act?: "exclude" | "keep_separate" | "merge") {
@@ -320,7 +393,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     start(async () => {
       const r = await resolveReviewItemAction(item.id, decision, reason, act);
       if ("error" in r) { setMsg(`Couldn't save: ${r.error}`); return; }
-      setItems(await listReviewItemsAction(runId));
+      setItems(reviewable(await listReviewItemsAction(runId)));
       setMsg(null); setErrId(null);
     });
   }
@@ -369,7 +442,9 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
   }, {});
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 900 }}>
+    <SitePanelContext.Provider value={(url, label) => setSite({ url, label })}>
+    {site && <SitePanel site={site} onClose={() => setSite(null)} />}
+    <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 900, marginRight: site ? SITE_PANEL_WIDTH : undefined }}>
       <style>{`
         .ie { border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 2px 6px; font: inherit; color: inherit; width: 100%; box-sizing: border-box; }
         .ie:hover { background: var(--neutral-100, #f5f5f4); }
@@ -466,15 +541,13 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
               );
             }
 
-            // M2 list confirmations — informational (unmapped SICs, unknown abbreviations).
+            // M2 list confirmations — informational (unmapped SICs / industry labels).
             if (it.queue === "M2") {
               const kind = String((pl as Record<string, unknown>).kind ?? "");
               const words = ((pl as Record<string, unknown>).words as [string, number][] | undefined) ?? [];
               const sics = ((pl as Record<string, unknown>).items as [string, number][] | undefined) ?? [];
-              const list = kind === "vio_abbreviations" ? words : sics;
-              const title = kind === "vio_abbreviations"
-                ? "Unknown abbreviations — add real ones to the name-words table"
-                : kind === "unmapped_sic"
+              const list = words.length ? words : sics;
+              const title = kind === "unmapped_sic"
                 ? "Unmapped SIC codes — add a mapping so these records get an industry"
                 : kind === "unmapped_industry"
                 ? "Unmapped industry labels — not on L2's industry list; add a mapping or fix the client file"
@@ -507,15 +580,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
               <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{itemTitle(it)}</div>
                 {it.link && (
-                  <a
-                    href={it.link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn"
-                    style={{ fontSize: 13, textDecoration: "none", whiteSpace: "nowrap" }}
-                  >
-                    Open website ↗
-                  </a>
+                  <OpenSiteButton url={it.link} label={(it.company?.name ?? String((it.payload as Payload)?.record_name ?? "")) || undefined} />
                 )}
               </div>
               {(() => {
@@ -626,5 +691,6 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
         </section>
       ))}
     </div>
+    </SitePanelContext.Provider>
   );
 }
