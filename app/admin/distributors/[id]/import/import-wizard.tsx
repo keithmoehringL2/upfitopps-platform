@@ -218,7 +218,15 @@ function StepMap({ file, map, setMap, missingRequired, dupFields }: {
         </p>
       )}
       <div style={{ overflowX: "auto" }}>
-        <table className="table" style={{ minWidth: 720 }}>
+        {/* Fixed layout so a long sample value (e.g. priority_signals JSON) can't
+            stretch the table past the screen; it's cut short with an ellipsis. */}
+        <table className="table" style={{ width: "100%", minWidth: 720, tableLayout: "fixed" }}>
+          <colgroup>
+            <col style={{ width: "22%" }} />
+            <col />
+            <col style={{ width: 280 }} />
+            <col style={{ width: 180 }} />
+          </colgroup>
           <thead><tr><th>CSV column</th><th>Sample value</th><th>Maps to</th><th></th></tr></thead>
           <tbody>
             {file.headers.map((h, i) => {
@@ -226,10 +234,10 @@ function StepMap({ file, map, setMap, missingRequired, dupFields }: {
               const req = IMPORT_FIELDS.find((f) => f.key === mappedKey)?.required;
               return (
                 <tr key={h}>
-                  <td style={{ fontFamily: "monospace", fontSize: 13 }}>{h}</td>
-                  <td style={{ fontSize: 13, color: "var(--neutral-700)" }}>{file.sample[i] || "(blank)"}</td>
+                  <td style={{ fontFamily: "monospace", fontSize: 13, overflowWrap: "anywhere" }}>{h}</td>
+                  <td title={file.sample[i] || undefined} style={{ fontSize: 13, color: "var(--neutral-700)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{file.sample[i] || "(blank)"}</td>
                   <td>
-                    <select className="input" value={mappedKey} onChange={(e) => setMap({ ...map, [h]: e.target.value })} style={{ minHeight: 38, minWidth: 220 }}>
+                    <select className="input" value={mappedKey} onChange={(e) => setMap({ ...map, [h]: e.target.value })} style={{ minHeight: 38, width: "100%" }}>
                       <option value="">Don’t import</option>
                       {IMPORT_FIELDS.map((f) => <option key={f.key} value={f.key}>{f.label}{f.required ? " *" : ""}</option>)}
                     </select>
