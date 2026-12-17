@@ -3,16 +3,17 @@
 import { createContext, useContext, useEffect, useRef, useState, useTransition, type CSSProperties } from "react";
 
 import { listIndustriesAction } from "@/lib/prep/actions";
+import { fmtRunTime, runStatusTag, RunsTable } from "../runs-table";
 import {
   commitSpotCheckAction,
   ensureContactSpotCheckAction,
   listReviewItemsAction,
-  listRunsAction,
+  getRunSummaryAction,
   resolveReviewItemAction,
   updateCompanyFieldsAction,
   type ReviewCompanyField,
   type ReviewItem,
-  type RunSummary,
+  type RunPageRow,
 } from "@/lib/prep/panel-actions";
 
 interface Distributor { id: string; name: string; }
@@ -359,8 +360,8 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
 
 export function ReviewPanel({ distributors, tool }: { distributors: Distributor[]; tool?: string }) {
   const [distId, setDistId] = useState<string>("");
-  const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [runId, setRunId] = useState<string>("");
+  const [run, setRun] = useState<RunPageRow | null>(null);
+  const runId = run?.id ?? "";
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [typeFilter, setTypeFilter] = useState<string>("");
@@ -374,33 +375,36 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
   const [industryList, setIndustryList] = useState<string[]>([]);
   useEffect(() => { listIndustriesAction().then(setIndustryList).catch(() => setIndustryList([])); }, []);
 
-  useEffect(() => {
-    start(async () => {
-      const r = await listRunsAction(distId || undefined, tool);
-      setRuns(r); setRunId(""); setItems([]);
-    });
-  }, [distId, tool]);
+  const distName = new Map(distributors.map((d) => [d.id, d.name]));
 
   // A run still processing has review items flagged before its companies are
   // built, so their cards would be empty and resolving them would change nothing.
-  const isProcessing = (id: string) => {
-    const st = runs.find((r) => r.id === id)?.status;
-    return st === "pending" || st === "running";
-  };
-  const selectedProcessing = runId ? isProcessing(runId) : false;
+  const isProcessing = (r: RunPageRow | null) => r?.status === "pending" || r?.status === "running";
+  const selectedProcessing = isProcessing(run);
+
+  // Re-read the selected run's status (a finished review marks it complete).
+  async function refreshRun(id: string) {
+    const r = await getRunSummaryAction(id);
+    if (r) setRun((cur) => (cur && cur.id === r.id ? r : cur));
+  }
+
+  function backToRuns() {
+    setRun(null); setItems([]); setTypeFilter(""); setMsg(null); setSite(null);
+  }
 
   // The "unknown abbreviations" list (M2) isn't actionable for the reviewer, so
   // it is left out of the panel. The worker still records it.
   const reviewable = (list: ReviewItem[]) =>
     list.filter((it) => String(((it.payload ?? {}) as Payload).kind ?? "") !== "vio_abbreviations");
 
-  function loadItems(id: string) {
-    setRunId(id); setMsg(null); setTypeFilter("");
-    if (isProcessing(id)) { setItems([]); return; }
+  function loadItems(r: RunPageRow) {
+    setRun(r); setMsg(null); setTypeFilter(""); setItems([]);
+    if (isProcessing(r)) return;
+    const id = r.id;
     start(async () => {
       await ensureContactSpotCheckAction(id); // M5: top 10% by priority with contacts
       setItems(reviewable(await listReviewItemsAction(id)));
-      setRuns(await listRunsAction(distId || undefined, tool)); // status may have changed
+      await refreshRun(id); // status may have changed
     });
   }
 
@@ -408,7 +412,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     if (!runId) return;
     start(async () => {
       setItems(reviewable(await listReviewItemsAction(runId)));
-      setRuns(await listRunsAction(distId || undefined, tool)); // a finished review marks the run complete
+      await refreshRun(runId); // a finished review marks the run complete
       setMsg(null);
     });
   }
@@ -429,7 +433,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       const r = await resolveReviewItemAction(item.id, decision, reason, act);
       if ("error" in r) { setMsg(`Couldn't save: ${r.error}`); return; }
       setItems(reviewable(await listReviewItemsAction(runId)));
-      setRuns(await listRunsAction(distId || undefined, tool)); // a finished review marks the run complete
+      await refreshRun(runId); // a finished review marks the run complete
       setMsg(null); setErrId(null);
     });
   }
@@ -497,23 +501,39 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
         </p>
       </div>
 
+      {!run && (
+        <>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, maxWidth: 320 }}>
+            Distributor
+            <select className="input" value={distId} onChange={(e) => setDistId(e.target.value)}>
+              <option value="">All</option>
+              {distributors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </label>
+          <div style={{ fontSize: 13, color: "var(--neutral-700)" }}>Click a run to review it.</div>
+          <RunsTable distributors={distributors} distributorId={distId} tool={tool} onSelect={loadItems} />
+        </>
+      )}
+
+      {run && (() => {
+        const st = runStatusTag(run.status);
+        return (
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "10px 14px", border: "1px solid var(--divider)", borderRadius: 10, background: "var(--neutral-100, #f5f5f4)" }}>
+            <button className="btn" style={{ fontSize: 13 }} onClick={backToRuns}>← All runs</button>
+            <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 200 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 16, fontWeight: 600 }}>{run.name || "Untitled run"}</span>
+                <span className={`tag ${st.cls}`}>{st.label}</span>
+              </div>
+              <div style={{ fontSize: 12, color: "var(--neutral-700)" }}>
+                {[distName.get(run.distributorId), run.tool, `Started ${fmtRunTime(run.startedAt)}`].filter(Boolean).join(" · ")}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-          Distributor
-          <select className="input" value={distId} onChange={(e) => setDistId(e.target.value)}>
-            <option value="">All</option>
-            {distributors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-        </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, minWidth: 320 }}>
-          Run
-          <select className="input" value={runId} onChange={(e) => e.target.value && loadItems(e.target.value)}>
-            <option value="">Select a run…</option>
-            {runs.map((r) => (
-              <option key={r.id} value={r.id}>{r.name ? `${r.name} · ` : ""}{r.tool} · {r.status} · {r.startedAt ? new Date(r.startedAt).toLocaleString() : "—"}</option>
-            ))}
-          </select>
-        </label>
         {runId && items.length > 0 && (
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, minWidth: 220 }}>
             Type

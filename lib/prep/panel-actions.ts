@@ -65,6 +65,66 @@ export async function listRunsAction(distributorId?: string, tool?: string): Pro
   }));
 }
 
+export interface RunPageRow extends RunSummary {
+  distributorId: string;
+}
+
+/** One run's current summary (e.g. to refresh its status after a review decision). */
+export async function getRunSummaryAction(runId: string): Promise<RunPageRow | null> {
+  if (!(await requireL2())) return null;
+  const r = (await getPrepDb()
+    .select({
+      id: prepRuns.id, name: prepRuns.name, tool: prepRuns.tool, status: prepRuns.status,
+      distributorId: prepRuns.distributorId, startedAt: prepRuns.startedAt, finishedAt: prepRuns.finishedAt,
+    })
+    .from(prepRuns).where(eq(prepRuns.id, runId)).limit(1))[0];
+  if (!r) return null;
+  return {
+    id: r.id, name: r.name ?? null, tool: r.tool, status: r.status, distributorId: r.distributorId,
+    startedAt: r.startedAt ? r.startedAt.toISOString() : null,
+    finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+  };
+}
+
+/** One page of runs (newest first) for the runs table, with the total count. */
+export async function listRunsPageAction(input: {
+  distributorId?: string;
+  tool?: string;
+  page: number; // 0-based
+  pageSize: number;
+}): Promise<{ runs: RunPageRow[]; total: number }> {
+  if (!(await requireL2())) return { runs: [], total: 0 };
+  const prep = getPrepDb();
+  const conds = [
+    input.distributorId ? eq(prepRuns.distributorId, input.distributorId) : undefined,
+    input.tool ? eq(prepRuns.tool, input.tool as "client" | "vio" | "merge" | "local_search") : undefined,
+  ].filter(Boolean);
+  const where = conds.length ? and(...conds) : sql`true`;
+  const size = Math.min(Math.max(1, Math.floor(input.pageSize) || 10), 100);
+  const page = Math.max(0, Math.floor(input.page) || 0);
+  const [rows, [{ n }]] = await Promise.all([
+    prep
+      .select({
+        id: prepRuns.id, name: prepRuns.name, tool: prepRuns.tool, status: prepRuns.status,
+        distributorId: prepRuns.distributorId, startedAt: prepRuns.startedAt, finishedAt: prepRuns.finishedAt,
+      })
+      .from(prepRuns)
+      .where(where)
+      .orderBy(desc(prepRuns.createdAt))
+      .limit(size)
+      .offset(page * size),
+    prep.select({ n: sql<number>`count(*)::int` }).from(prepRuns).where(where),
+  ]);
+  return {
+    total: n,
+    runs: rows.map((r) => ({
+      id: r.id, name: r.name ?? null, tool: r.tool, status: r.status, distributorId: r.distributorId,
+      startedAt: r.startedAt ? r.startedAt.toISOString() : null,
+      finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+    })),
+  };
+}
+
 export interface RunDashboard {
   runId: string;
   distributorId: string;
