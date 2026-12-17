@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, useTransition, type CSSProperties } from "react";
 
+import { listIndustriesAction } from "@/lib/prep/actions";
 import {
   commitSpotCheckAction,
   ensureContactSpotCheckAction,
@@ -22,6 +23,21 @@ interface Distributor { id: string; name: string; }
 // refuse to be shown inside another page (X-Frame-Options / CSP); for those the
 // panel stays blank and "Open in new tab" is one click away. Cmd/Ctrl-click on
 // the button still opens a new tab directly.
+// L2's industry list, loaded once by the panel, for the Industry picker on cards.
+const IndustriesContext = createContext<string[]>([]);
+
+// The VIO SIC → industry mapping is sometimes wrong; the reviewer can correct it.
+function IndustrySelect({ value, onChange, style }: { value: string; onChange: (v: string) => void; style?: CSSProperties }) {
+  const industries = useContext(IndustriesContext);
+  const options = value && !industries.includes(value) ? [value, ...industries] : industries;
+  return (
+    <select className="input" value={value} onChange={(e) => onChange(e.target.value)} style={{ fontSize: 13, ...style }} aria-label="Industry">
+      <option value="">Industry…</option>
+      {options.map((n) => <option key={n} value={n}>{n}</option>)}
+    </select>
+  );
+}
+
 type OpenSite = (url: string, label?: string) => void;
 const SitePanelContext = createContext<OpenSite | null>(null);
 
@@ -117,7 +133,7 @@ const TYPE_LABELS: Record<string, string> = {
 const REASON_CODES = ["confirmed_match", "not_a_match", "keep_separate", "corrected", "excluded", "verified"];
 const COMPANY_FIELDS: [ReviewCompanyField, string][] = [
   ["name", "Company name"], ["address", "Street"], ["city", "City"],
-  ["state", "State"], ["zip5", "ZIP"], ["phone", "Phone"],
+  ["state", "State"], ["zip5", "ZIP"], ["phone", "Phone"], ["industry", "Industry"],
 ];
 
 type Payload = Record<string, unknown>;
@@ -210,7 +226,7 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
   const [co, setCo] = useState(() => ({
     name: c?.name ?? "", website: c?.website ?? "", address: c?.address ?? "",
     city: c?.city ?? "", state: c?.state ?? "", zip5: c?.zip5 ?? "",
-    phone: c?.phone ?? "", email: c?.email ?? "",
+    phone: c?.phone ?? "", email: c?.email ?? "", industry: c?.industry ?? "",
   }));
   const [contacts, setContacts] = useState<DraftContact[]>(() =>
     item.contacts.map((k, i) => ({ id: k.id, firstName: k.firstName ?? "", lastName: k.lastName ?? "", title: k.title ?? "", dm: k.isSuggestedDecisionMaker, key: k.id ?? `init-${i}` })),
@@ -285,9 +301,10 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
         <InlineField value={co.state} onChange={(v) => setField("state", v)} placeholder="State" style={{ fontSize: 13 }} />
         <InlineField value={co.zip5} onChange={(v) => setField("zip5", v)} placeholder="ZIP" style={{ fontSize: 13 }} />
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, alignItems: "center" }}>
         <InlineField value={co.phone} onChange={(v) => setField("phone", v)} placeholder="Phone" style={{ fontSize: 13 }} />
         <InlineField value={co.email} onChange={(v) => setField("email", v)} placeholder="Email" style={{ fontSize: 13 }} />
+        <IndustrySelect value={co.industry} onChange={(v) => setField("industry", v)} />
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -343,6 +360,8 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
   const [savedCo, setSavedCo] = useState<Record<string, boolean>>({}); // by company id
   const [pending, start] = useTransition();
   const [site, setSite] = useState<{ url: string; label?: string } | null>(null);
+  const [industryList, setIndustryList] = useState<string[]>([]);
+  useEffect(() => { listIndustriesAction().then(setIndustryList).catch(() => setIndustryList([])); }, []);
 
   useEffect(() => {
     start(async () => {
@@ -407,6 +426,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       [cid]: {
         name: it.company!.name ?? "", address: it.company!.address ?? "", city: it.company!.city ?? "",
         state: it.company!.state ?? "", zip5: it.company!.zip5 ?? "", phone: it.company!.phone ?? "",
+        industry: it.company!.industry ?? "",
       },
     }));
   }
@@ -442,6 +462,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
   }, {});
 
   return (
+    <IndustriesContext.Provider value={industryList}>
     <SitePanelContext.Provider value={(url, label) => setSite({ url, label })}>
     {site && <SitePanel site={site} onClose={() => setSite(null)} />}
     <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 900, marginRight: site ? SITE_PANEL_WIDTH : undefined }}>
@@ -642,12 +663,16 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
                           {COMPANY_FIELDS.map(([f, label]) => (
                             <label key={f} style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}>
                               {label}
-                              <input
-                                className="input"
-                                style={{ fontSize: 13, background: "#fff" }}
-                                value={drafts[cid]?.[f] ?? ""}
-                                onChange={(e) => setField(cid, f, e.target.value)}
-                              />
+                              {f === "industry" ? (
+                                <IndustrySelect value={drafts[cid]?.[f] ?? ""} onChange={(v) => setField(cid, f, v)} style={{ background: "#fff" }} />
+                              ) : (
+                                <input
+                                  className="input"
+                                  style={{ fontSize: 13, background: "#fff" }}
+                                  value={drafts[cid]?.[f] ?? ""}
+                                  onChange={(e) => setField(cid, f, e.target.value)}
+                                />
+                              )}
                             </label>
                           ))}
                         </div>
@@ -692,5 +717,6 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       ))}
     </div>
     </SitePanelContext.Provider>
+    </IndustriesContext.Provider>
   );
 }

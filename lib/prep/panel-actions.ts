@@ -175,8 +175,9 @@ export interface ReviewCompany {
   zip5: string | null;
   phone: string | null;
   email: string | null;
+  industry: string | null;
 }
-export type ReviewCompanyField = "name" | "website" | "address" | "city" | "state" | "zip5" | "phone" | "email";
+export type ReviewCompanyField = "name" | "website" | "address" | "city" | "state" | "zip5" | "phone" | "email" | "industry";
 
 export interface ReviewContact {
   id: string;
@@ -292,7 +293,7 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
   const contactsByCompany = new Map<string, ReviewContact[]>();
   if (compIds.length) {
     for (const c of await prep
-      .select({ id: prepCompanies.id, name: prepCompanies.name, address: prepCompanies.address, city: prepCompanies.city, state: prepCompanies.state, zip5: prepCompanies.zip5, phone: prepCompanies.phone, email: prepCompanies.email, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain })
+      .select({ id: prepCompanies.id, name: prepCompanies.name, address: prepCompanies.address, city: prepCompanies.city, state: prepCompanies.state, zip5: prepCompanies.zip5, phone: prepCompanies.phone, email: prepCompanies.email, industry: prepCompanies.industry, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain })
       .from(prepCompanies).where(inArray(prepCompanies.id, compIds))) {
       compMap.set(c.id, c);
     }
@@ -315,7 +316,7 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
     const c = companyId ? compMap.get(companyId) : undefined;
     const link = (srId && srSite.get(srId)) || (c && (c.website || (c.rootDomain ? `https://${c.rootDomain}` : ""))) || null;
     const company: ReviewCompany | null = c
-      ? { id: c.id, name: c.name, website: c.website, address: c.address, city: c.city, state: c.state, zip5: c.zip5, phone: c.phone, email: c.email }
+      ? { id: c.id, name: c.name, website: c.website, address: c.address, city: c.city, state: c.state, zip5: c.zip5, phone: c.phone, email: c.email, industry: c.industry }
       : null;
     const contacts = companyId ? (contactsByCompany.get(companyId) ?? []) : [];
     return { id: r.id, queue: r.queue, payload: r.payload, companyIds: (r.companyIds as string[] | null), link, company, contacts };
@@ -335,7 +336,7 @@ export async function updateCompanyFieldsAction(
   const current = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
   if (!current) return { error: "company_not_found" };
 
-  const allowed: ReviewCompanyField[] = ["name", "website", "address", "city", "state", "zip5", "phone", "email"];
+  const allowed: ReviewCompanyField[] = ["name", "website", "address", "city", "state", "zip5", "phone", "email", "industry"];
   const changed: { field: ReviewCompanyField; value: string }[] = [];
   const update: Record<string, string> = {};
   for (const f of allowed) {
@@ -348,7 +349,7 @@ export async function updateCompanyFieldsAction(
     }
   }
   if (!changed.length) {
-    return { ok: true, company: { id: current.id, name: current.name, website: current.website, address: current.address, city: current.city, state: current.state, zip5: current.zip5, phone: current.phone, email: current.email } };
+    return { ok: true, company: { id: current.id, name: current.name, website: current.website, address: current.address, city: current.city, state: current.state, zip5: current.zip5, phone: current.phone, email: current.email, industry: current.industry } };
   }
 
   await prep.update(prepCompanies).set({ ...update, updatedAt: new Date() }).where(eq(prepCompanies.id, companyId));
@@ -364,7 +365,7 @@ export async function updateCompanyFieldsAction(
     })),
   );
   const after = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
-  return { ok: true, company: { id: after.id, name: after.name, website: after.website, address: after.address, city: after.city, state: after.state, zip5: after.zip5, phone: after.phone, email: after.email } };
+  return { ok: true, company: { id: after.id, name: after.name, website: after.website, address: after.address, city: after.city, state: after.state, zip5: after.zip5, phone: after.phone, email: after.email, industry: after.industry } };
 }
 
 export interface ReviewContactInput {
@@ -515,6 +516,7 @@ export interface SpotCheckCompanyInput {
   zip5?: string;
   phone?: string;
   email?: string;
+  industry?: string;
 }
 export interface SpotCheckContactInput {
   id?: string; // omitted = a new contact to insert
@@ -549,7 +551,7 @@ export async function commitSpotCheckAction(
     if (current) {
       const cols: [keyof SpotCheckCompanyInput, string][] = [
         ["name", "name"], ["website", "website"], ["address", "address"],
-        ["city", "city"], ["state", "state"], ["zip5", "zip5"], ["phone", "phone"], ["email", "email"],
+        ["city", "city"], ["state", "state"], ["zip5", "zip5"], ["phone", "phone"], ["email", "email"], ["industry", "industry"],
       ];
       const update: Record<string, string> = {};
       const changed: { field: string; value: string }[] = [];
