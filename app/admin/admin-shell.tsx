@@ -71,7 +71,7 @@ export function AdminShell({
         </div>
       </header>
 
-      <main style={{ maxWidth: 1320, margin: "0 auto", padding: "44px 48px 120px", display: "flex", flexDirection: "column", gap: 40 }}>
+      <main style={{ maxWidth: "95%", margin: "0 auto", padding: "44px 48px 120px", display: "flex", flexDirection: "column", gap: 40 }}>
         {children}
       </main>
     </div>

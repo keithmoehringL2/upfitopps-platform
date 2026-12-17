@@ -372,6 +372,23 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
   const [savedCo, setSavedCo] = useState<Record<string, boolean>>({}); // by company id
   const [pending, start] = useTransition();
   const [site, setSite] = useState<{ url: string; label?: string } | null>(null);
+  // With the website panel open, the review column stretches to fill the space
+  // left of the panel (the page is centered, so measure where the column starts).
+  const colRef = useRef<HTMLDivElement>(null);
+  const [fillWidth, setFillWidth] = useState<number | null>(null);
+  useEffect(() => {
+    if (!site) { setFillWidth(null); return; }
+    const measure = () => {
+      const el = colRef.current;
+      if (!el) return;
+      const panel = Math.min(window.innerWidth * 0.48, 780); // = SITE_PANEL_WIDTH
+      const left = el.getBoundingClientRect().left;
+      setFillWidth(Math.max(360, window.innerWidth - panel - left - 24));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [site]);
   const [industryList, setIndustryList] = useState<string[]>([]);
   useEffect(() => { listIndustriesAction().then(setIndustryList).catch(() => setIndustryList([])); }, []);
 
@@ -486,7 +503,13 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     <IndustriesContext.Provider value={industryList}>
     <SitePanelContext.Provider value={(url, label) => setSite({ url, label })}>
     {site && <SitePanel site={site} onClose={() => setSite(null)} />}
-    <div style={{ display: "flex", flexDirection: "column", gap: 24, maxWidth: 900, marginRight: site ? SITE_PANEL_WIDTH : undefined }}>
+    <div
+      ref={colRef}
+      style={{
+        display: "flex", flexDirection: "column", gap: 24, boxSizing: "border-box",
+        ...(fillWidth ? { width: fillWidth, maxWidth: "none" } : { maxWidth: 900 }),
+      }}
+    >
       <style>{`
         .ie { border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 2px 6px; font: inherit; color: inherit; width: 100%; box-sizing: border-box; }
         .ie:hover { background: var(--neutral-100, #f5f5f4); }
