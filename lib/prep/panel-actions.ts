@@ -176,8 +176,23 @@ export interface ReviewCompany {
   phone: string | null;
   email: string | null;
   industry: string | null;
+  priority: string | null; // priority_score 1–5, as a string for the form
 }
-export type ReviewCompanyField = "name" | "website" | "address" | "city" | "state" | "zip5" | "phone" | "email" | "industry";
+export type ReviewCompanyField = "name" | "website" | "address" | "city" | "state" | "zip5" | "phone" | "email" | "industry" | "priority";
+
+/** A reviewer's priority (1–5) overrides the calculated score. The note keeps
+ * the calculated score and its reason so the export's priority_note stays true. */
+function priorityUpdate(
+  current: { priorityScore: number | null; priorityExplanation: string | null },
+  raw: string | undefined,
+): { priorityScore: number; priorityExplanation: string } | null {
+  const n = Number((raw ?? "").trim());
+  if (!Number.isInteger(n) || n < 1 || n > 5 || n === current.priorityScore) return null;
+  const prev = current.priorityExplanation ?? "";
+  if (prev.startsWith("Set by reviewer")) return { priorityScore: n, priorityExplanation: prev }; // already notes the calculated score
+  const calc = current.priorityScore != null ? ` (calculated ${current.priorityScore})` : "";
+  return { priorityScore: n, priorityExplanation: `Set by reviewer${calc}.${prev ? " " + prev : ""}` };
+}
 
 export interface ReviewContact {
   id: string;
@@ -289,11 +304,11 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
     ...rows.flatMap((r) => (r.companyIds as string[] | null) ?? []),
     ...srToCompany.values(),
   ])];
-  const compMap = new Map<string, ReviewCompany & { website: string | null; rootDomain: string | null }>();
+  const compMap = new Map<string, Omit<ReviewCompany, "priority"> & { priorityScore: number | null; website: string | null; rootDomain: string | null }>();
   const contactsByCompany = new Map<string, ReviewContact[]>();
   if (compIds.length) {
     for (const c of await prep
-      .select({ id: prepCompanies.id, name: prepCompanies.name, address: prepCompanies.address, city: prepCompanies.city, state: prepCompanies.state, zip5: prepCompanies.zip5, phone: prepCompanies.phone, email: prepCompanies.email, industry: prepCompanies.industry, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain })
+      .select({ id: prepCompanies.id, name: prepCompanies.name, address: prepCompanies.address, city: prepCompanies.city, state: prepCompanies.state, zip5: prepCompanies.zip5, phone: prepCompanies.phone, email: prepCompanies.email, industry: prepCompanies.industry, priorityScore: prepCompanies.priorityScore, website: prepCompanies.website, rootDomain: prepCompanies.rootDomain })
       .from(prepCompanies).where(inArray(prepCompanies.id, compIds))) {
       compMap.set(c.id, c);
     }
@@ -316,7 +331,7 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
     const c = companyId ? compMap.get(companyId) : undefined;
     const link = (srId && srSite.get(srId)) || (c && (c.website || (c.rootDomain ? `https://${c.rootDomain}` : ""))) || null;
     const company: ReviewCompany | null = c
-      ? { id: c.id, name: c.name, website: c.website, address: c.address, city: c.city, state: c.state, zip5: c.zip5, phone: c.phone, email: c.email, industry: c.industry }
+      ? { id: c.id, name: c.name, website: c.website, address: c.address, city: c.city, state: c.state, zip5: c.zip5, phone: c.phone, email: c.email, industry: c.industry, priority: c.priorityScore != null ? String(c.priorityScore) : null }
       : null;
     const contacts = companyId ? (contactsByCompany.get(companyId) ?? []) : [];
     return { id: r.id, queue: r.queue, payload: r.payload, companyIds: (r.companyIds as string[] | null), link, company, contacts };
@@ -337,8 +352,8 @@ export async function updateCompanyFieldsAction(
   if (!current) return { error: "company_not_found" };
 
   const allowed: ReviewCompanyField[] = ["name", "website", "address", "city", "state", "zip5", "phone", "email", "industry"];
-  const changed: { field: ReviewCompanyField; value: string }[] = [];
-  const update: Record<string, string> = {};
+  const changed: { field: string; value: string }[] = [];
+  const update: Record<string, string | number> = {};
   for (const f of allowed) {
     if (f in fields) {
       const v = (fields[f] ?? "").trim();
@@ -348,8 +363,10 @@ export async function updateCompanyFieldsAction(
       }
     }
   }
+  const pr = "priority" in fields ? priorityUpdate(current, fields.priority) : null;
+  if (pr) { Object.assign(update, pr); changed.push({ field: "priority_score", value: String(pr.priorityScore) }); }
   if (!changed.length) {
-    return { ok: true, company: { id: current.id, name: current.name, website: current.website, address: current.address, city: current.city, state: current.state, zip5: current.zip5, phone: current.phone, email: current.email, industry: current.industry } };
+    return { ok: true, company: { id: current.id, name: current.name, website: current.website, address: current.address, city: current.city, state: current.state, zip5: current.zip5, phone: current.phone, email: current.email, industry: current.industry, priority: current.priorityScore != null ? String(current.priorityScore) : null } };
   }
 
   await prep.update(prepCompanies).set({ ...update, updatedAt: new Date() }).where(eq(prepCompanies.id, companyId));
@@ -365,7 +382,7 @@ export async function updateCompanyFieldsAction(
     })),
   );
   const after = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
-  return { ok: true, company: { id: after.id, name: after.name, website: after.website, address: after.address, city: after.city, state: after.state, zip5: after.zip5, phone: after.phone, email: after.email, industry: after.industry } };
+  return { ok: true, company: { id: after.id, name: after.name, website: after.website, address: after.address, city: after.city, state: after.state, zip5: after.zip5, phone: after.phone, email: after.email, industry: after.industry, priority: after.priorityScore != null ? String(after.priorityScore) : null } };
 }
 
 export interface ReviewContactInput {
@@ -517,6 +534,7 @@ export interface SpotCheckCompanyInput {
   phone?: string;
   email?: string;
   industry?: string;
+  priority?: string;
 }
 export interface SpotCheckContactInput {
   id?: string; // omitted = a new contact to insert
@@ -553,7 +571,7 @@ export async function commitSpotCheckAction(
         ["name", "name"], ["website", "website"], ["address", "address"],
         ["city", "city"], ["state", "state"], ["zip5", "zip5"], ["phone", "phone"], ["email", "email"], ["industry", "industry"],
       ];
-      const update: Record<string, string> = {};
+      const update: Record<string, string | number> = {};
       const changed: { field: string; value: string }[] = [];
       for (const [f, col] of cols) {
         if (f in company) {
@@ -561,6 +579,8 @@ export async function commitSpotCheckAction(
           if (v !== ((current as Record<string, unknown>)[col] ?? "")) { update[col] = v; changed.push({ field: col, value: v }); }
         }
       }
+      const pr = "priority" in company ? priorityUpdate(current, company.priority) : null;
+      if (pr) { Object.assign(update, pr); changed.push({ field: "priority_score", value: String(pr.priorityScore) }); }
       if (changed.length) {
         await prep.update(prepCompanies).set({ ...update, updatedAt: new Date() }).where(eq(prepCompanies.id, companyId));
         await prep.insert(prepDecisions).values(changed.map((c) => ({

@@ -38,6 +38,16 @@ function IndustrySelect({ value, onChange, style }: { value: string; onChange: (
   );
 }
 
+// Priority 1–5 (5 = highest), the same scale as the calculated priority_score.
+function PrioritySelect({ value, onChange, style }: { value: string; onChange: (v: string) => void; style?: CSSProperties }) {
+  return (
+    <select className="input" value={value} onChange={(e) => onChange(e.target.value)} style={{ fontSize: 13, ...style }} aria-label="Priority">
+      <option value="">Priority…</option>
+      {["5", "4", "3", "2", "1"].map((n) => <option key={n} value={n}>Priority {n}{n === "5" ? " (highest)" : n === "1" ? " (lowest)" : ""}</option>)}
+    </select>
+  );
+}
+
 type OpenSite = (url: string, label?: string) => void;
 const SitePanelContext = createContext<OpenSite | null>(null);
 
@@ -133,7 +143,7 @@ const TYPE_LABELS: Record<string, string> = {
 const REASON_CODES = ["confirmed_match", "not_a_match", "keep_separate", "corrected", "excluded", "verified"];
 const COMPANY_FIELDS: [ReviewCompanyField, string][] = [
   ["name", "Company name"], ["address", "Street"], ["city", "City"],
-  ["state", "State"], ["zip5", "ZIP"], ["phone", "Phone"], ["industry", "Industry"],
+  ["state", "State"], ["zip5", "ZIP"], ["phone", "Phone"], ["industry", "Industry"], ["priority", "Priority"],
 ];
 
 type Payload = Record<string, unknown>;
@@ -226,7 +236,7 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
   const [co, setCo] = useState(() => ({
     name: c?.name ?? "", website: c?.website ?? "", address: c?.address ?? "",
     city: c?.city ?? "", state: c?.state ?? "", zip5: c?.zip5 ?? "",
-    phone: c?.phone ?? "", email: c?.email ?? "", industry: c?.industry ?? "",
+    phone: c?.phone ?? "", email: c?.email ?? "", industry: c?.industry ?? "", priority: c?.priority ?? "",
   }));
   const [contacts, setContacts] = useState<DraftContact[]>(() =>
     item.contacts.map((k, i) => ({ id: k.id, firstName: k.firstName ?? "", lastName: k.lastName ?? "", title: k.title ?? "", dm: k.isSuggestedDecisionMaker, key: k.id ?? `init-${i}` })),
@@ -301,10 +311,11 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
         <InlineField value={co.state} onChange={(v) => setField("state", v)} placeholder="State" style={{ fontSize: 13 }} />
         <InlineField value={co.zip5} onChange={(v) => setField("zip5", v)} placeholder="ZIP" style={{ fontSize: 13 }} />
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, alignItems: "center" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 0.8fr", gap: 6, alignItems: "center" }}>
         <InlineField value={co.phone} onChange={(v) => setField("phone", v)} placeholder="Phone" style={{ fontSize: 13 }} />
         <InlineField value={co.email} onChange={(v) => setField("email", v)} placeholder="Email" style={{ fontSize: 13 }} />
         <IndustrySelect value={co.industry} onChange={(v) => setField("industry", v)} />
+        <PrioritySelect value={co.priority} onChange={(v) => setField("priority", v)} />
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -426,7 +437,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       [cid]: {
         name: it.company!.name ?? "", address: it.company!.address ?? "", city: it.company!.city ?? "",
         state: it.company!.state ?? "", zip5: it.company!.zip5 ?? "", phone: it.company!.phone ?? "",
-        industry: it.company!.industry ?? "",
+        industry: it.company!.industry ?? "", priority: it.company!.priority ?? "",
       },
     }));
   }
@@ -665,6 +676,8 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
                               {label}
                               {f === "industry" ? (
                                 <IndustrySelect value={drafts[cid]?.[f] ?? ""} onChange={(v) => setField(cid, f, v)} style={{ background: "#fff" }} />
+                              ) : f === "priority" ? (
+                                <PrioritySelect value={drafts[cid]?.[f] ?? ""} onChange={(v) => setField(cid, f, v)} style={{ background: "#fff" }} />
                               ) : (
                                 <input
                                   className="input"
