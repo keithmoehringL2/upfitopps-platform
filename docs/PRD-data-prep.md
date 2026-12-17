@@ -141,7 +141,7 @@ Requirements are numbered by area so build tickets and tests can refer to them. 
 
 **Standard output format (OF)**
 
-- **OF-1** Every tool exports `companies.csv` and `contacts.csv` in one standard format: the platform's import columns plus pipeline columns the importer ignores (source, Place ID, website status, identity status, `source_program_id`, `excluded_from_cohort`, collection dates, priority signals).
+- **OF-1** Every tool exports `companies.csv` and `contacts.csv` in one standard format: the platform's import columns plus pipeline columns. The importer auto-maps every column that has a platform field, including `company_id` (updates that company), `status` (prospect / customer), Place ID, latitude and longitude. It labels the rest as prep details and doesn't store them (source, website status, identity status, `source_program_id`, `excluded_from_cohort`, collection dates, priority signals). *(Updated 2026-12-17.)*
 - **OF-2** Every company has a company ID. Processors create new IDs; the merger keeps a platform ID when a record matches one, and creates new IDs otherwise.
 - **OF-3** Any tool's output can be imported directly or used as merger input.
 

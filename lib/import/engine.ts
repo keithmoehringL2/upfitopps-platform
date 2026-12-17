@@ -16,8 +16,9 @@
 //   companies, renaming BOTH sides so no bare name sits beside a city-specific
 //   one. A row with no street falls back to look-alike review (phone/name/addr).
 //
-//   Company-ID resync matching (for records exported from the platform) slots
-//   into this matcher in Phase 3; it is not implemented yet.
+//   Company-ID resync: a row whose company_id names one of this distributor's
+//   companies updates that company directly, ahead of the street/name matcher.
+//   An id that isn't found here falls through to the normal matcher.
 
 import { rootDomain } from "@/lib/util/domain";
 import { suggestMatches, nameKey, addrKey, type MatchTarget, type ScoredMatch } from "@/lib/match/suggest";
@@ -54,7 +55,22 @@ export const IMPORT_FIELDS: ImportField[] = [
   // own lead (any non-manufacturer source), outside all manufacturer reporting.
   { key: "program_code", label: "Program / source code", required: false },
   { key: "touch_interval_days", label: "Touch-base interval (days)", required: false },
+  // Set by the data-prep export (OF-1). company_id re-links a resynced record to
+  // its platform company; status is the company type (prospect / customer);
+  // place_id + latitude/longitude drop map pins without re-geocoding.
+  { key: "company_id", label: "Company ID (update existing)", required: false },
+  { key: "status", label: "Type (prospect / customer)", required: false },
+  { key: "place_id", label: "Google Place ID", required: false },
+  { key: "latitude", label: "Latitude", required: false },
+  { key: "longitude", label: "Longitude", required: false },
 ];
+
+// Data-prep export (OF-1) columns with no platform field: recognized so the
+// mapping step can label them, but never imported.
+export const PREP_ONLY_COLUMNS = new Set([
+  "source", "website_status", "identity_status", "excluded_from_cohort",
+  "source_program_id", "collected_at", "priority_signals",
+]);
 
 export const REQUIRED_FIELDS = IMPORT_FIELDS.filter((f) => f.required).map((f) => f.key);
 
@@ -78,6 +94,11 @@ const FIELD_ALIASES: Record<string, string> = {
   "owner email": "owner_email", owner: "owner_email",
   "program code": "program_code", program: "program_code", "source code": "program_code",
   "touch interval days": "touch_interval_days", "touch interval": "touch_interval_days",
+  "company id": "company_id",
+  status: "status", type: "status", "company type": "status", "lifecycle state": "status",
+  "place id": "place_id", "google place id": "place_id",
+  latitude: "latitude", lat: "latitude",
+  longitude: "longitude", lng: "longitude", lon: "longitude", long: "longitude",
 };
 
 /** Guess a column→field map from the header row. Unknown columns map to "". */
@@ -97,7 +118,8 @@ export type ErrorCode =
   | "bad_zip"
   | "invalid_priority"
   | "unknown_owner"
-  | "conflicting_program";
+  | "conflicting_program"
+  | "invalid_status";
 
 export interface RowError {
   row: number; // 1-based row number in the file (incl. header)
@@ -139,7 +161,9 @@ export interface MappedRecord {
     totalVehicles: number | null; truckCount: number | null; vanCount: number | null;
     fleetMix: string | null; priorityScore: string | null; priorityExplanation: string | null;
     touchIntervalDays: number | null;
+    placeId: string | null; latitude: number | null; longitude: number | null;
   };
+  lifecycleState: "prospect" | "customer" | null; // null = column absent/blank
 }
 
 export interface ExistingCompany {
@@ -188,6 +212,16 @@ const ISSUE: Record<ErrorCode, string> = {
   invalid_priority: "Invalid priority score",
   unknown_owner: "Unknown owner email",
   conflicting_program: "Conflicting program",
+  invalid_status: "Invalid type",
+};
+
+// Company types an import may set. "opp" isn't importable: an opportunity is a
+// record of its own, so a company only becomes "opp" through one.
+const IMPORT_STATUSES = new Set(["prospect", "customer"]);
+
+const toCoord = (v: string | undefined, max: number): number | null => {
+  const n = parseFloat((v ?? "").trim());
+  return Number.isFinite(n) && Math.abs(n) <= max ? n : null;
 };
 
 // Two identities are the same company (given the same street already) when they
@@ -279,6 +313,9 @@ export function runDryRun(
       if (!sourceProgramId) { fail("conflicting_program", `${programCode} is not a program for this distributor`); continue; }
     }
 
+    const rawStatus = (rec.status ?? "").trim().toLowerCase();
+    if (rawStatus && !IMPORT_STATUSES.has(rawStatus)) { fail("invalid_status", `"${rec.status}" must be prospect or customer`); continue; }
+
     const domain = rootDomain(rec.website);
     const streetKey = addrKey(rec.address);
     const nmKey = nameKey(rec.company_name);
@@ -310,9 +347,23 @@ export function runDryRun(
         priorityScore,
         priorityExplanation: rec.priority_note || null,
         touchIntervalDays: rec.touch_interval_days ? toInt(rec.touch_interval_days) : null,
+        placeId: (rec.place_id ?? "").trim() || null,
+        latitude: toCoord(rec.latitude, 90),
+        longitude: toCoord(rec.longitude, 180),
       },
+      lifecycleState: rawStatus ? (rawStatus as "prospect" | "customer") : null,
     };
     const m: Meta = { streetKey, nmKey, domain, city: rec.city || null };
+
+    // Resync: an explicit platform company id wins over every other match.
+    const idMatch = (rec.company_id ?? "").trim();
+    if (idMatch && existingById.has(idMatch)) {
+      const dupIdx = records.findIndex((x) => x.matchCompanyId === idMatch);
+      record.status = "update"; record.isUpdate = true; record.matchCompanyId = idMatch;
+      if (dupIdx >= 0) { records[dupIdx] = record; meta[dupIdx] = m; } // same id twice: last row wins
+      else { records.push(record); meta.push(m); }
+      continue;
+    }
 
     if (streetKey) {
       // In-file dedupe: same street + domain-or-name as an earlier row ⇒ same

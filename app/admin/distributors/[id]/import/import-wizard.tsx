@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { parseCsv } from "@/lib/import/csv";
-import { IMPORT_FIELDS, REQUIRED_FIELDS, autoMap, autoMapContacts } from "@/lib/import/engine";
+import { IMPORT_FIELDS, PREP_ONLY_COLUMNS, REQUIRED_FIELDS, autoMap, autoMapContacts } from "@/lib/import/engine";
 import { previewImportAction, commitImportAction, rollbackImportAction, type PreviewResult } from "@/lib/admin/actions";
 
 type Preview = Extract<PreviewResult, { ok: true }>["result"];
@@ -234,7 +234,12 @@ function StepMap({ file, map, setMap, missingRequired, dupFields }: {
                       {IMPORT_FIELDS.map((f) => <option key={f.key} value={f.key}>{f.label}{f.required ? " *" : ""}</option>)}
                     </select>
                   </td>
-                  <td>{req && <span className="tag tag-accent">Required</span>}</td>
+                  <td>
+                    {req && <span className="tag tag-accent">Required</span>}
+                    {!mappedKey && PREP_ONLY_COLUMNS.has(h.trim().toLowerCase()) && (
+                      <span className="tag tag-neutral" title="A data-prep detail with no platform field — kept in the data-prep audit, not imported.">Prep detail · not stored</span>
+                    )}
+                  </td>
                 </tr>
               );
             })}

@@ -175,12 +175,14 @@ function descriptiveFields(f: {
   phone: string | null; website: string | null; industryPrimary: string | null;
   totalVehicles: number | null; truckCount: number | null; vanCount: number | null; fleetMix: unknown;
   priorityScore: string | null; priorityExplanation: string | null; touchIntervalDays: number | null;
+  placeId: string | null; latitude: number | null; longitude: number | null;
 }) {
   return {
     name: f.name, address: f.address, city: f.city, state: f.state, zip: f.zip,
     phone: f.phone, website: f.website, industryPrimary: f.industryPrimary,
     totalVehicles: f.totalVehicles, truckCount: f.truckCount, vanCount: f.vanCount, fleetMix: f.fleetMix,
     priorityScore: f.priorityScore, priorityExplanation: f.priorityExplanation, touchIntervalDays: f.touchIntervalDays,
+    placeId: f.placeId, latitude: f.latitude, longitude: f.longitude,
   };
 }
 
@@ -1348,7 +1350,11 @@ export const data = {
           const { rec } = op;
           const [ins] = await tx
             .insert(company)
-            .values({ distributorId, rootDomain: rec.rootDomain, ...descriptiveFields(rec.fields), ownerUserId: rec.ownerUserId, sourceProgramId: rec.sourceProgramId })
+            .values({
+              distributorId, rootDomain: rec.rootDomain, ...descriptiveFields(rec.fields),
+              ownerUserId: rec.ownerUserId, sourceProgramId: rec.sourceProgramId,
+              lifecycleState: rec.lifecycleState ?? "prospect",
+            })
             .returning({ id: company.id });
           changeRows.push({ importBatchId: batch.id, companyId: ins.id, contactId: null, wasInsert: true, before: null });
           if (rec.companyRef) refToId.set(rec.companyRef, ins.id);
@@ -1357,10 +1363,20 @@ export const data = {
         }
 
         const { rec, merge } = op;
-        const before = { ...descriptiveFields(ex), rootDomain: ex.rootDomain, ownerUserId: ex.ownerUserId };
+        const before: Record<string, unknown> = { ...descriptiveFields(ex), rootDomain: ex.rootDomain, ownerUserId: ex.ownerUserId };
         const set: Partial<typeof company.$inferInsert> = merge
           ? { ...nonNull(descriptiveFields(rec.fields)), updatedAt: new Date() } // coalesce on merge
           : { ...descriptiveFields(rec.fields), rootDomain: rec.rootDomain, updatedAt: new Date() };
+        // Never blank geocoding a file didn't carry (older files lack these columns).
+        if (set.placeId == null) delete set.placeId;
+        if (set.latitude == null) delete set.latitude;
+        if (set.longitude == null) delete set.longitude;
+        // Type only moves prospect → customer on update: a rep's opp or customer
+        // is never knocked back to prospect by a re-import.
+        if (rec.lifecycleState === "customer" && ex.lifecycleState === "prospect") {
+          set.lifecycleState = "customer";
+          before.lifecycleState = ex.lifecycleState;
+        }
         if (merge && rec.rootDomain) set.rootDomain = rec.rootDomain; // fill domain if the match had one
         if (overrides.owner) set.ownerUserId = rec.ownerUserId;
         await tx.update(company).set(set).where(eq(company.id, ex.id));

@@ -1,4 +1,5 @@
-import { runDryRun, runContactsDryRun, autoMapContacts, type DryRunContext, type ExistingCompany } from "@/lib/import/engine";
+import { runDryRun, runContactsDryRun, autoMap, autoMapContacts, type DryRunContext, type ExistingCompany } from "@/lib/import/engine";
+import { COMPANY_COLUMNS } from "@/lib/prep/of-columns";
 import type { MatchTarget } from "@/lib/match/suggest";
 
 const HEADERS = ["company_name", "address", "city", "state", "zip", "phone", "website", "priority_score", "owner_email"];
@@ -117,6 +118,47 @@ const check = (name: string, cond: boolean, extra = "") => { (cond ? pass++ : fa
   const H = ["company_id", "first_name", "email"];
   const d = runContactsDryRun([H, ["comp-123", "Al", "al@x.com"]], autoMapContacts(H));
   check("I company_id link captured", d.records.length === 1 && d.records[0].companyId === "comp-123" && d.records[0].companyRef === null);
+}
+
+// J) Data-prep export (OF-1) headers: every platform column auto-maps.
+{
+  const m = autoMap([...COMPANY_COLUMNS]);
+  const want: Record<string, string> = {
+    company_id: "company_id", status: "status", place_id: "place_id", latitude: "latitude", longitude: "longitude",
+    industry: "vio_industry", fleet_mix: "model_mix", company_ref: "company_ref",
+  };
+  check("J export columns auto-map", Object.entries(want).every(([h, f]) => m[h] === f), JSON.stringify(m));
+  check("J prep-only columns left out", m.source === "" && m.priority_signals === "" && m.identity_status === "");
+}
+
+// K) status, Place ID and coordinates carry through; a bad status errors.
+{
+  const H = ["company_name", "address", "zip", "status", "place_id", "latitude", "longitude"];
+  const d = runDryRun([H,
+    ["Acme", "1 Main St", "77001", "customer", "PID1", "29.76", "-95.36"],
+    ["Bolt", "2 Main St", "77001", "", "", "abc", ""],
+    ["Crud", "3 Main St", "77001", "opp", "", "", ""],
+  ], autoMap(H), ctx([]));
+  const a = d.records.find((r) => r.label === "Acme")!;
+  const b = d.records.find((r) => r.label === "Bolt")!;
+  check("K status customer kept", a.lifecycleState === "customer");
+  check("K place + coords kept", a.fields.placeId === "PID1" && a.fields.latitude === 29.76 && a.fields.longitude === -95.36);
+  check("K blank status / bad coord → null", b.lifecycleState === null && b.fields.latitude === null);
+  check("K status opp rejected", d.errors.some((e) => e.label === "Crud" && e.code === "invalid_status"));
+}
+
+// L) Resync: company_id naming an existing company updates it, whatever the street.
+{
+  const existing = [ex({ id: "c-1", name: "Old Name", address: "9 Far Rd", city: "Akron" })];
+  const H = ["company_id", "company_name", "address", "zip"];
+  const d = runDryRun([H,
+    ["c-1", "New Name", "1 New St", "44301"],
+    ["c-missing", "Other Co", "2 New St", "44301"],
+  ], autoMap(H), ctx(existing));
+  const r1 = d.records.find((r) => r.label === "New Name")!;
+  const r2 = d.records.find((r) => r.label === "Other Co")!;
+  check("L id match updates that company", r1.status === "update" && r1.matchCompanyId === "c-1");
+  check("L unknown id falls through to create", r2.status === "create" && r2.matchCompanyId === null);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
