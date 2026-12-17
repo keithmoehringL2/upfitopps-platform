@@ -840,6 +840,7 @@ def site_contact(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         (run_id,),
     ).fetchall()
 
+    run_states = _run_target_states(conn, run_id)
     from_site = 0
     with conn.transaction():
         # Idempotent re-run: drop this run's prior site-location review items.
@@ -874,6 +875,8 @@ def site_contact(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 (run_id, res.model, res.input_tokens + res.output_tokens, json.dumps({"domain": r["root_domain"]})),
             )
             decision = sitecontact.decide_site_contact(anchor, _parse_json(res.text))
+            # Never trade an in-state Google listing for an out-of-state site address.
+            decision = sitecontact.keep_in_region(decision, anchor, region.allowed_states(run_states, gc.get("state")))
             chosen = decision["chosen"]
 
             # Changing the address invalidates any prior USPS check; address_check
@@ -1691,6 +1694,7 @@ def client_site_fill(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     payload = job.get("payload") or {}
     run_id = payload.get("run_id") or job.get("run_id")
     ai = get_ai()
+    run_states = _run_target_states(conn, run_id)
     rows = conn.execute(
         "SELECT id, name, street, unit, city, state, zip5, phone, root_domain, secondary_values "
         "FROM prep_source_records WHERE run_id=%s AND website_status='verified' "
@@ -1723,8 +1727,10 @@ def client_site_fill(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             )
             parsed = _parse_json(res.text)
             decision = sitecontact.decide_site_contact(anchor, parsed)
-            if decision["source"] == sitecontact.SRC_GOOGLE:
-                continue  # nothing usable on the site
+            # A site address outside the run's states is never used to fill the record.
+            decision = sitecontact.keep_in_region(decision, anchor, region.allowed_states(run_states, r["state"]))
+            if decision["source"] == sitecontact.SRC_GOOGLE or decision["reason"] == sitecontact.REASON_OUT_OF_REGION:
+                continue  # nothing usable (or nothing in-region) on the site
             site = sitecontact._map_site_location((parsed or {}).get("matched") or (parsed or {}).get("location") or {})
             cand = {
                 "street": cleanup.titlecase_address(site.get("street")) or None,

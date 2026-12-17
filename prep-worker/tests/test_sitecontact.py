@@ -113,6 +113,33 @@ check("prompt has anchor city", "North Olmsted" in p)
 check("prompt has site text", "Cleveland office" in p)
 check("prompt asks json", "locations_on_site" in p)
 
+def eq(name, got, want):
+    check(name, got == want)
+    if got != want:
+        print(f"   got:  {got!r}\n   want: {want!r}")
+
+
+# --- keep_in_region: never trade an in-state Google listing for an out-of-state site address
+_g = {"street": "4401 S Pinemont Dr", "unit": "", "city": "Houston", "state": "TX", "zip5": "77041", "phone": "(713) 682-8227"}
+_hq = {"locations_on_site": True, "match_found": False,
+       "location": {"street": "9641 Lackman Rd", "city": "Lenexa", "state": "KS", "zip5": "66219", "phone": "(888) 808-2705"}}
+_d = sc.decide_site_contact(_g, _hq)
+eq("hq pick is website_nearest", _d["source"], sc.SRC_WEBSITE_NEAREST)
+_k = sc.keep_in_region(_d, _g, {"TX"})
+eq("out-of-state site -> keep google", (_k["source"], _k["chosen"]["city"], _k["chosen"]["state"], _k["chosen"]["phone"]),
+      (sc.SRC_GOOGLE, "Houston", "TX", "(713) 682-8227"))
+eq("out-of-state site flagged", (_k["flag"], _k["reason"]), (True, sc.REASON_OUT_OF_REGION))
+eq("two target states incl KS -> unchanged", sc.keep_in_region(_d, _g, {"TX", "KS"}), _d)
+eq("no region -> unchanged", sc.keep_in_region(_d, _g, set()), _d)
+_inst = sc.decide_site_contact(_g, {"locations_on_site": True, "match_found": True,
+       "location": {"street": "100 Main St", "city": "Katy", "state": "TX", "zip5": "77494", "phone": ""}})
+eq("in-state site -> unchanged", sc.keep_in_region(_inst, _g, {"TX"}), _inst)
+_nog = {"street": "", "unit": "", "city": "", "state": "TX", "zip5": "", "phone": ""}
+_k2 = sc.keep_in_region(sc.decide_site_contact(_nog, _hq), _nog, {"TX"})
+eq("no in-state google street -> keep site but flag", (_k2["source"], _k2["flag"], _k2["reason"]),
+      (sc.SRC_WEBSITE_NEAREST, True, sc.REASON_OUT_OF_REGION))
+eq("google decision untouched", sc.keep_in_region({"chosen": _g, "source": sc.SRC_GOOGLE, "flag": False, "reason": "x"}, _g, {"KS"})["reason"], "x")
+
 print(f"\ntest_sitecontact: {_passed} passed, {_failed} failed")
 if _failed:
     raise SystemExit(1)

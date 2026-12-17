@@ -532,13 +532,15 @@ export async function addContactAction(companyId: string, input: ReviewContactIn
 }
 
 /** Remove a contact from consideration (e.g. a testimonial/review name the scrape
- * picked up). Records an `exclude` decision for the audit trail, then deletes it. */
+ * picked up). Records an `exclude` decision for the audit trail, then deletes it.
+ * Idempotent: a contact that's already gone (removed on another card for the same
+ * company, or by an earlier save that stopped partway) counts as removed. */
 export async function deleteContactAction(contactId: string): Promise<{ ok: true } | { error: string }> {
   if (!(await requireL2())) return { error: "not_authorized" };
   const prep = getPrepDb();
   const me = await getCurrentUser();
   const cur = (await prep.select().from(prepContacts).where(eq(prepContacts.id, contactId)).limit(1))[0];
-  if (!cur) return { error: "contact_not_found" };
+  if (!cur) return { ok: true };
   const companyId = cur.companyId as string | null;
   if (companyId) {
     const co = (await prep.select({ distributorId: prepCompanies.distributorId }).from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
@@ -635,7 +637,7 @@ export interface SpotCheckContactInput {
  * removed), all against the company/contact records, and record the resolve
  * decision. Nothing is written until the operator hits Resolve. */
 export async function commitSpotCheckAction(
-  itemId: string,
+  itemId: string | string[], // one item, or every open issue on one company's card
   data: {
     companyId: string | null;
     company: SpotCheckCompanyInput;
@@ -697,12 +699,39 @@ export async function commitSpotCheckAction(
     }
   }
 
-  for (const cid of removedContactIds) {
+  for (const cid of new Set(removedContactIds)) {
     const r = await deleteContactAction(cid);
     if ("error" in r) return r;
   }
 
-  return resolveReviewItemAction(itemId, "resolved", reasonCode);
+  for (const id of Array.isArray(itemId) ? itemId : [itemId]) {
+    const r = await resolveReviewItemAction(id, "resolved", reasonCode);
+    if ("error" in r) return r;
+  }
+  return { ok: true };
+}
+
+/** Exclude or Skip every open issue on one company's review card at once. Each
+ * issue gets its own decision; Exclude also holds the company back from export
+ * (issues flagged per source record carry no company id of their own). */
+export async function resolveCompanyIssuesAction(
+  itemIds: string[],
+  companyId: string | null,
+  decision: "resolved" | "skipped",
+  reasonCode: string,
+  action?: "exclude",
+): Promise<{ ok: true } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  for (const id of itemIds) {
+    const r = await resolveReviewItemAction(id, decision, reasonCode, action);
+    if ("error" in r) return r;
+  }
+  if (action === "exclude" && companyId) {
+    await getPrepDb().update(prepCompanies)
+      .set({ pipelineState: "held", holdReason: reasonCode || "excluded" })
+      .where(eq(prepCompanies.id, companyId));
+  }
+  return { ok: true };
 }
 
 export interface ExportFilter {

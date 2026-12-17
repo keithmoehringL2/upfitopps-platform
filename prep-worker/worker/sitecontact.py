@@ -107,6 +107,32 @@ def decide_site_contact(anchor: dict[str, Any], ai_result: Optional[dict[str, An
     }
 
 
+REASON_OUT_OF_REGION = "site_out_of_region"
+
+
+def keep_in_region(decision: dict[str, Any], anchor: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
+    """Guard a website-chosen address against the run's region.
+
+    A national brand's site often lists only its headquarters (Leafguard's
+    Lenexa, KS office for a Houston run). When the website's address is outside
+    the allowed states but the Google listing (the anchor) is inside them, keep
+    Google's address and phone. Either way an out-of-region pick is flagged for
+    review. No region, or a site address inside it, leaves the decision alone.
+    """
+    from . import region  # local import: region imports cleanup, not sitecontact
+
+    if not allowed or decision.get("source") == SRC_GOOGLE:
+        return decision
+    site_state = region.valid_state((decision.get("chosen") or {}).get("state"))
+    if not site_state or site_state in allowed:
+        return decision
+    base = {f: _clean((anchor or {}).get(f)) for f in CONTACT_FIELDS}
+    google_in_region = region.valid_state(base.get("state")) in allowed and bool(base.get("street"))
+    if google_in_region:
+        return {"chosen": base, "source": SRC_GOOGLE, "flag": True, "reason": REASON_OUT_OF_REGION}
+    return {**decision, "flag": True, "reason": REASON_OUT_OF_REGION}
+
+
 # --- AI prompt builders ------------------------------------------------------
 
 SITE_LOCATION_SYSTEM = (

@@ -9,6 +9,7 @@ import {
   ensureContactSpotCheckAction,
   listReviewItemsAction,
   getRunSummaryAction,
+  resolveCompanyIssuesAction,
   resolveReviewItemAction,
   updateCompanyFieldsAction,
   type ReviewCompanyField,
@@ -230,18 +231,18 @@ function InlineField({ value, onChange, placeholder, style }: { value: string; o
 
 interface DraftContact { id: string | null; firstName: string; lastName: string; title: string; dm: boolean; key: string }
 
-// One editable "form" card used for the Contact spot-check (M5) and the
-// Identity & name / blocked-site (M4) queues: company name + website on top, the
-// address block (street/city/state/zip on one row) + phone/email, then every
-// contact (first/last/title + decision-maker), all inline-editable. For M4 a
-// context banner shows why it's flagged, plus a Google-vs-website compare and
-// quick-fill when present. Resolve commits the whole card (company + contacts) to
-// the records; Exclude holds it back; Skip defers. Reason code sits left of Resolve.
-function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => void }) {
+// One card per company for the per-company queues (M4 identity / website /
+// location / address, M5 contact spot-check). The company's fields and contacts
+// appear once, inline-editable; above them, a checklist of every open issue on
+// that company, each with its own detail (Google-vs-website compare with
+// quick-fill, names found on the site, a Maps lookup...). Issues flagged on
+// different registrations of the same company land on the same card. Resolve
+// commits the edits and closes every listed issue; Exclude holds the company
+// back; Skip defers them all. Reason code sits left of Resolve.
+function CompanyReviewCard({ items, onReload }: { items: ReviewItem[]; onReload: () => void }) {
+  const item = items[0];
   const c = item.company;
-  const p = (item.payload ?? {}) as Payload;
-  const showContext = item.queue !== "M5"; // M5 (spot-check) has no meaningful flag reason
-  const hasCompare = Boolean(p.google) && Boolean(p.chosen);
+  const link = items.find((x) => x.link)?.link ?? null;
   const [co, setCo] = useState(() => ({
     name: c?.name ?? "", website: c?.website ?? "", address: c?.address ?? "",
     city: c?.city ?? "", state: c?.state ?? "", zip5: c?.zip5 ?? "",
@@ -256,6 +257,7 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const nextKey = useRef(0);
+  const ids = items.map((x) => x.id);
 
   const setField = (f: keyof typeof co, v: string) => setCo((p) => ({ ...p, [f]: v }));
   function fillFrom(src: unknown) {
@@ -279,7 +281,7 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
   }
   function resolve() {
     if (!reason) { setErr(true); return; }
-    run(() => commitSpotCheckAction(item.id, {
+    run(() => commitSpotCheckAction(ids, {
       companyId: c?.id ?? null,
       company: co,
       contacts: contacts.map((x) => ({ id: x.id ?? undefined, firstName: x.firstName, lastName: x.lastName, title: x.title, isSuggestedDecisionMaker: x.dm })),
@@ -287,43 +289,71 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
     }, reason));
   }
 
+  // Registrations behind this company that were flagged under another name.
+  const regNames = [...new Set(items.map((x) => (x.payload as Payload)?.record_name).filter((v): v is string => typeof v === "string"))];
+  const showRegs = regNames.length > 1 || (regNames.length === 1 && regNames[0] !== (c?.name ?? ""));
+  // The same issue flagged on several registrations shows once, naming each.
+  const issues: { key: string; first: ReviewItem; regs: string[] }[] = [];
+  for (const it of items) {
+    const p = (it.payload ?? {}) as Payload;
+    const key = `${it.queue}:${String(p.kind ?? "")}:${String(p.reason ?? "")}`;
+    let g = issues.find((x) => x.key === key);
+    if (!g) { g = { key, first: it, regs: [] }; issues.push(g); }
+    if (typeof p.record_name === "string" && !g.regs.includes(p.record_name)) g.regs.push(p.record_name);
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
-      {showContext && (
-        <div style={{ fontSize: 13, fontWeight: 600, color: "var(--warning-800, #92400e)", background: "var(--warning-100, #fef3c7)", padding: "6px 10px", borderRadius: 8 }}>
-          {itemTitle(item)}
+      {/* Checklist of every open issue on this company */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "8px 10px", borderRadius: 8, background: "var(--warning-100, #fef3c7)" }}>
+        <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, color: "var(--warning-800, #92400e)" }}>
+          {issues.length === 1 ? "1 issue to resolve" : `${issues.length} issues to resolve`}
         </div>
-      )}
+        {issues.map(({ key, first: it, regs }) => {
+          const p = (it.payload ?? {}) as Payload;
+          const hasCompare = Boolean(p.google) && Boolean(p.chosen);
+          return (
+            <div key={key} style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 6, borderTop: "1px solid color-mix(in srgb, var(--warning-800, #92400e) 15%, transparent)" }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: "var(--warning-800, #92400e)", display: "flex", gap: 6 }}>
+                <span aria-hidden>☐</span>
+                <span>
+                  {it.queue === "M5" ? "Contact spot-check — confirm the contacts below" : itemTitle(it)}
+                  {showRegs && regs.length > 0 && (
+                    <span style={{ fontWeight: 400, color: "var(--neutral-700)" }}> · registered as {regs.join(" and ")}</span>
+                  )}
+                </span>
+              </div>
+              {it.queue === "M4" && <ItemDetails payload={it.payload} />}
+              {hasCompare && (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
+                  <span style={detailLabel}>Fill from:</span>
+                  <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.google)} disabled={pending}>Google listing</button>
+                  <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.chosen)} disabled={pending}>Website</button>
+                </div>
+              )}
+              {p.kind === "address_check" && (
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([co.name, co.address, co.city, co.state, co.zip5].filter(Boolean).join(", "))}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: 13, color: "var(--accent-700)", alignSelf: "flex-start" }}
+                >
+                  Look up on Google Maps ↗
+                </a>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
       <div style={{ display: "flex", gap: 10, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
         <InlineField value={co.name} onChange={(v) => setField("name", v)} placeholder="Company name" style={{ fontSize: 18, fontWeight: 600, flex: "1 1 240px" }} />
         <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
           <InlineField value={co.website} onChange={(v) => setField("website", v)} placeholder="website" style={{ fontSize: 13, color: "var(--accent-700)", minWidth: 200, textAlign: "right" }} />
-          {item.link && (
-            <OpenSiteButton url={item.link} label={co.name || c?.name || undefined} />
-          )}
+          {link && <OpenSiteButton url={link} label={co.name || c?.name || undefined} />}
         </div>
       </div>
 
-      {hasCompare && <ItemDetails payload={item.payload} />}
-      {hasCompare && (
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
-          <span style={detailLabel}>Fill from:</span>
-          <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.google)} disabled={pending}>Google listing</button>
-          <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.chosen)} disabled={pending}>Website</button>
-        </div>
-      )}
-
-      {p.kind === "address_check" && (
-        <a
-          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([co.name, co.address, co.city, co.state, co.zip5].filter(Boolean).join(", "))}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ fontSize: 13, color: "var(--accent-700)", alignSelf: "flex-start" }}
-        >
-          Look up on Google Maps ↗
-        </a>
-      )}
       <div style={{ display: "grid", gridTemplateColumns: "2.2fr 1.3fr 0.7fr 0.9fr", gap: 6 }}>
         <InlineField value={co.address} onChange={(v) => setField("address", v)} placeholder="Street" style={{ fontSize: 13 }} />
         <InlineField value={co.city} onChange={(v) => setField("city", v)} placeholder="City" style={{ fontSize: 13 }} />
@@ -367,9 +397,11 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
           <option value="">Reason code…</option>
           {REASON_CODES.map((rc) => <option key={rc} value={rc}>{rc}</option>)}
         </select>
-        <button className="btn btn-primary" onClick={resolve} disabled={pending || !reason}>Resolve</button>
-        <button className="btn" onClick={() => run(() => resolveReviewItemAction(item.id, "resolved", reason || "excluded", "exclude"))} disabled={pending}>Exclude</button>
-        <button className="btn" onClick={() => run(() => resolveReviewItemAction(item.id, "skipped", "skipped"))} disabled={pending}>Skip</button>
+        <button className="btn btn-primary" onClick={resolve} disabled={pending || !reason}>
+          {issues.length > 1 ? `Resolve all ${issues.length}` : "Resolve"}
+        </button>
+        <button className="btn" onClick={() => run(() => resolveCompanyIssuesAction(ids, c?.id ?? null, "resolved", reason || "excluded", "exclude"))} disabled={pending}>Exclude</button>
+        <button className="btn" onClick={() => run(() => resolveCompanyIssuesAction(ids, null, "skipped", "skipped"))} disabled={pending}>Skip</button>
         {err && <span style={{ fontSize: 12, color: "var(--danger-600, #dc2626)" }}>← pick a reason code first</span>}
       </div>
     </div>
@@ -513,7 +545,19 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     const t = itemType(it); acc[t] = (acc[t] ?? 0) + 1; return acc;
   }, {});
   const shown = typeFilter ? items.filter((it) => itemType(it) === typeFilter) : items;
-  const byQueue = shown.reduce<Record<string, ReviewItem[]>>((acc, it) => {
+  // M4/M5 issues are grouped into one card per company; everything else stays by queue.
+  const perCompany = (it: ReviewItem) => (it.queue === "M4" || it.queue === "M5") && Boolean(it.company);
+  const companyGroups: ReviewItem[][] = [];
+  {
+    const at = new Map<string, number>();
+    for (const it of shown) {
+      if (!perCompany(it)) continue;
+      const cid = it.company!.id;
+      if (!at.has(cid)) { at.set(cid, companyGroups.length); companyGroups.push([]); }
+      companyGroups[at.get(cid)!].push(it);
+    }
+  }
+  const byQueue = shown.filter((it) => !perCompany(it)).reduce<Record<string, ReviewItem[]>>((acc, it) => {
     (acc[it.queue] ??= []).push(it); return acc;
   }, {});
 
@@ -603,6 +647,20 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
         <div style={{ fontSize: 14, color: "var(--neutral-700)" }}>No items of this type. <button className="btn" style={{ fontSize: 12 }} onClick={() => setTypeFilter("")}>Show all</button></div>
       )}
 
+      {companyGroups.length > 0 && (
+        <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <h3 style={{ margin: 0, fontSize: 15 }}>
+            Companies to review{" "}
+            <span style={{ color: "var(--neutral-600)", fontWeight: 400 }}>
+              ({companyGroups.length} compan{companyGroups.length === 1 ? "y" : "ies"})
+            </span>
+          </h3>
+          {companyGroups.map((g) => (
+            <CompanyReviewCard key={`${g[0].company!.id}:${g.map((x) => x.id).join(",")}`} items={g} onReload={reloadItems} />
+          ))}
+        </section>
+      )}
+
       {Object.keys(byQueue).sort().map((q) => (
         <section key={q} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <h3 style={{ margin: 0, fontSize: 15 }}>{q} · {QUEUE_LABELS[q]} <span style={{ color: "var(--neutral-600)", fontWeight: 400 }}>({byQueue[q].length})</span></h3>
@@ -672,7 +730,8 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
             }
 
             if (it.queue === "M5" || it.queue === "M4") {
-              return <ReviewFormCard key={it.id} item={it} onReload={reloadItems} />;
+              // An M4/M5 issue whose company isn't built (yet) — show it on its own.
+              return <CompanyReviewCard key={it.id} items={[it]} onReload={reloadItems} />;
             }
             return (
             <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
