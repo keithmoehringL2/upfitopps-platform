@@ -372,6 +372,12 @@ function UsersEditor({ mgr, setMgr, reps, setReps, managerId }: {
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <h4 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Sales reps</h4>
         <span style={{ fontSize: 12, color: "var(--neutral-700)" }}>Reps sign in with a password. Save any new rep first, then copy their set-password link to them. It expires in 24 hours.</span>
+        {visible.length > 0 && (<div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr 110px 40px", gap: 10, fontSize: 12, color: "var(--neutral-700)" }}>
+          <span>Name</span>
+          <span>Email</span>
+          <span title="Companies the rep should work each day: sizes their daily queue and morning email, and sets the goal on manager reports." style={{ textAlign: "right" }}>Daily target</span>
+          <span />
+        </div>)}
         {visible.map(({ r, i }) => (
           <div key={r.id ?? `new-${i}`} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr 110px 40px", gap: 10, alignItems: "center" }}>

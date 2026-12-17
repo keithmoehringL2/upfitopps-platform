@@ -356,6 +356,12 @@ export function StepUsers({ mgr, setMgr, reps, setReps }: {
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <h4 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Sales reps</h4>
+        {reps.length > 0 && (<div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr 110px 40px", gap: 10, fontSize: 12, color: "var(--neutral-700)" }}>
+          <span>Name</span>
+          <span>Email</span>
+          <span title="Companies the rep should work each day: sizes their daily queue and morning email, and sets the goal on manager reports." style={{ textAlign: "right" }}>Daily target</span>
+          <span />
+        </div>)}
         {reps.map((r, i) => (
           <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr 110px 40px", gap: 10, alignItems: "center" }}>
             <input className="input" value={r.name} onChange={(e) => setRep(i, { name: e.target.value })} placeholder="Name" style={{ minHeight: 42 }} />
