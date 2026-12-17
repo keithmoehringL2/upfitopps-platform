@@ -6,13 +6,14 @@
  *  client component isn't handed the whole record). */
 export function pickCompanyDetails(c: CompanyDetailsRow): CompanyDetailsRow {
   return {
-    phone: c.phone, website: c.website, address: c.address, city: c.city, state: c.state, zip: c.zip,
+    phone: c.phone, email: c.email, website: c.website, address: c.address, city: c.city, state: c.state, zip: c.zip,
     industryPrimary: c.industryPrimary, totalVehicles: c.totalVehicles, truckCount: c.truckCount, vanCount: c.vanCount,
   };
 }
 
 export interface CompanyDetailsRow {
   phone: string | null;
+  email: string | null;
   website: string | null;
   address: string | null;
   city: string | null;

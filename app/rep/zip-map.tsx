@@ -12,7 +12,10 @@ export interface Pin {
   placeId?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  lifecycleState?: string | null;
 }
+
+const PIN_STATUS: Record<string, string> = { prospect: "Prospect", opp: "Opportunity", customer: "Customer" };
 
 /** Build a Google Maps directions deep-link (routes from the user's current
  *  location). Prefers the exact Place ID, then coordinates, then the address. */
@@ -92,6 +95,7 @@ export function ZipMap({ pins, apiKey }: { pins: Pin[]; apiKey?: string }) {
             info.setContent(
               `<div style="font-family:system-ui,sans-serif;font-size:13px;line-height:1.4">` +
                 `<strong>${escapeHtml(p.name)}</strong><br/>` +
+                (p.lifecycleState ? `${escapeHtml(PIN_STATUS[p.lifecycleState] ?? p.lifecycleState)}<br/>` : "") +
                 `<a href="${directionsUrl(p)}" target="_blank" rel="noopener">Directions ↗</a></div>`,
             );
             info.open(map, marker);

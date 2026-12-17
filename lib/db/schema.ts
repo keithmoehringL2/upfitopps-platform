@@ -232,6 +232,7 @@ export const company = pgTable(
     zip: text("zip"),
     website: text("website"),
     phone: text("phone"),
+    email: text("email"), // company (general) email, e.g. info@
     industryPrimary: text("industry_primary"),
     description: text("description"),
     // Free-text notes a rep keeps on the company (shown at the top of the record).

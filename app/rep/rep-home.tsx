@@ -279,7 +279,7 @@ export function RepHome(props: Props) {
       )}
 
       {panel === "zip" && (
-        <CategoryPanel icon="ph-map-pin" title="Find by ZIP" description="Look up prospects in any ZIP code." onClose={close}>
+        <CategoryPanel icon="ph-map-pin" title="Find by ZIP" description="Look up companies in any ZIP code." onClose={close}>
           <ZipSearch apiKey={zipApiKey} />
         </CategoryPanel>
       )}

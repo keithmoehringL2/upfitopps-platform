@@ -2131,7 +2131,7 @@ export const data = {
     ctx: AuthContext,
     companyId: string,
     fields: {
-      phone?: string; website?: string; address?: string; city?: string; state?: string; zip?: string;
+      phone?: string; email?: string; website?: string; address?: string; city?: string; state?: string; zip?: string;
       industryPrimary?: string; totalVehicles?: number | null; truckCount?: number | null; vanCount?: number | null;
     },
   ) {
@@ -2150,13 +2150,15 @@ export const data = {
         .limit(1);
       if (dup && dup.id !== companyId) throw new ForbiddenError("Another company already has this website.");
     }
+    const email = t(fields.email)?.toLowerCase() ?? null;
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ForbiddenError("Enter a valid company email address.");
     const after = {
-      phone: t(fields.phone), website, address: t(fields.address), city: t(fields.city),
+      phone: t(fields.phone), email, website, address: t(fields.address), city: t(fields.city),
       state: t(fields.state), zip: t(fields.zip), industryPrimary: t(fields.industryPrimary),
       totalVehicles: n(fields.totalVehicles), truckCount: n(fields.truckCount), vanCount: n(fields.vanCount),
     };
     const before = {
-      phone: target.phone, website: target.website, address: target.address, city: target.city,
+      phone: target.phone, email: target.email, website: target.website, address: target.address, city: target.city,
       state: target.state, zip: target.zip, industryPrimary: target.industryPrimary,
       totalVehicles: target.totalVehicles, truckCount: target.truckCount, vanCount: target.vanCount,
     };
@@ -2425,6 +2427,29 @@ export const data = {
       db.select({ total: sql<number>`count(*)::int` }).from(opportunity).where(eq(opportunity.companyId, companyId)),
     ]);
     return { rows, total };
+  },
+
+  /**
+   * "Opportunity identified" events for a company's activity feed: one per
+   * opportunity, at its creation time, with who added it. Built from the
+   * opportunity records, so existing opportunities appear too.
+   */
+  async listOpportunityEvents(ctx: AuthContext, companyId: string) {
+    const target = await this.getCompanyInDistributor(ctx, companyId);
+    if (!target) throw new NotFoundError("Company not found in scope");
+    const db = getDb();
+    return db
+      .select({
+        id: opportunity.id,
+        name: opportunity.name,
+        amount: opportunity.amount,
+        createdAt: opportunity.createdAt,
+        creatorEmail: user.email,
+      })
+      .from(opportunity)
+      .leftJoin(user, eq(opportunity.createdByUserId, user.id))
+      .where(eq(opportunity.companyId, companyId))
+      .orderBy(desc(opportunity.createdAt));
   },
 
   async addOpportunity(
@@ -2740,9 +2765,11 @@ export const data = {
   },
 
   /**
-   * Find-by-ZIP for reps. Cross-owner by design: shows every cold prospect in
-   * the ZIP with its owner (never changes ownership), scoped to the distributor.
-   * Includes coordinates/place id so the queue map can drop pins.
+   * Find-by-ZIP for reps. Cross-owner by design: every company in the ZIP —
+   * prospects, opportunities and customers, with its status and owner (never
+   * changes ownership), scoped to the distributor. Do-not-contact / removed
+   * companies are left out. Matches the first five digits, so a stored ZIP+4
+   * still matches. Includes coordinates/place id for the map pins.
    */
   async searchCompaniesByZip(ctx: AuthContext, zip: string) {
     const distributorId = requireDistributorScope(ctx);
@@ -2759,6 +2786,7 @@ export const data = {
         industryPrimary: company.industryPrimary,
         priorityScore: company.priorityScore,
         lastTouchDate: company.lastTouchDate,
+        lifecycleState: company.lifecycleState,
         ownerUserId: company.ownerUserId,
         ownerEmail: user.email,
         placeId: company.placeId,
@@ -2770,8 +2798,7 @@ export const data = {
       .where(
         and(
           eq(company.distributorId, distributorId),
-          eq(company.zip, zip),
-          eq(company.lifecycleState, "prospect"),
+          sql`left(${company.zip}, 5) = ${zip}`,
           isNull(company.suppressed),
         ),
       )

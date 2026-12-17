@@ -125,7 +125,7 @@ export async function saveCompanyNotesAction(companyId: string, notes: string): 
 }
 
 export type CompanyDetailFields = {
-  phone?: string; website?: string; address?: string; city?: string; state?: string; zip?: string;
+  phone?: string; email?: string; website?: string; address?: string; city?: string; state?: string; zip?: string;
   industryPrimary?: string; totalVehicles?: number | null; truckCount?: number | null; vanCount?: number | null;
 };
 
@@ -140,7 +140,7 @@ export async function updateCompanyDetailsAction(companyId: string, fields: Comp
     revalidatePath("/manager/companies");
     return { ok: true };
   } catch (e) {
-    return { error: e instanceof Error && e.message.includes("website") ? e.message : "Could not save the company details." };
+    return { error: e instanceof Error && /website|email/.test(e.message) ? e.message : "Could not save the company details." };
   }
 }
 

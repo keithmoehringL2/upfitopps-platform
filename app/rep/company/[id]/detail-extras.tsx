@@ -94,7 +94,7 @@ type DetailDraft = Record<Exclude<keyof CompanyDetailFields, "totalVehicles" | "
 };
 
 const toDraft = (c: CompanyDetailsRow): DetailDraft => ({
-  phone: c.phone ?? "", website: c.website ?? "", address: c.address ?? "", city: c.city ?? "",
+  phone: c.phone ?? "", email: c.email ?? "", website: c.website ?? "", address: c.address ?? "", city: c.city ?? "",
   state: c.state ?? "", zip: c.zip ?? "", industryPrimary: c.industryPrimary ?? "",
   totalVehicles: c.totalVehicles?.toString() ?? "", truckCount: c.truckCount?.toString() ?? "", vanCount: c.vanCount?.toString() ?? "",
 });
@@ -162,7 +162,7 @@ function CompanyDetailsForm({
   function save() {
     start(async () => {
       const res = await updateCompanyDetailsAction(companyId, {
-        phone: f.phone, website: f.website, address: f.address, city: f.city, state: f.state, zip: f.zip,
+        phone: f.phone, email: f.email, website: f.website, address: f.address, city: f.city, state: f.state, zip: f.zip,
         industryPrimary: f.industryPrimary,
         totalVehicles: toCount(f.totalVehicles), truckCount: toCount(f.truckCount), vanCount: toCount(f.vanCount),
       });
@@ -195,6 +195,7 @@ function CompanyDetailsForm({
         </Field>
       )}
       {input("phone", "Phone", { inputMode: "tel", autoComplete: "off", placeholder: "(555) 555-5555", autoFocus: focusPhone })}
+      {input("email", "Company email", { type: "email", inputMode: "email", autoCapitalize: "none", autoComplete: "off", placeholder: "info@example.com" })}
       {input("website", "Website", { inputMode: "url", autoCapitalize: "none", placeholder: "example.com" })}
       {input("address", "Street address")}
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.6fr) minmax(0,0.7fr) minmax(0,1fr)", gap: 10 }}>
@@ -223,20 +224,25 @@ function CompanyDetailsForm({
 const LINK_BTN: React.CSSProperties = { paddingLeft: 0, paddingRight: 6, minHeight: 36, fontSize: 14 };
 
 /**
- * Rep company header, right under the address: "Edit company" and "Add note" /
- * "Edit note" links. Edit company opens the details form here; the note link
- * opens a notes box. A saved note shows here, between the address and the fleet.
+ * Rep company page, under the call button: one row of three buttons —
+ * Directions, Website, Add/Edit note — then the address and website as text
+ * lines, then "Edit company". The note box opens under the buttons; the saved
+ * note itself is shown higher up the page.
  */
-export function CompanyHeaderEdits({
+export function CompanyActions({
   companyId,
   details,
   notes,
   owner,
+  mapUrl,
+  webUrl,
 }: {
   companyId: string;
   details: CompanyDetailsRow;
   notes: string | null;
   owner?: OwnerChoice;
+  mapUrl?: string;
+  webUrl?: string;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -257,28 +263,38 @@ export function CompanyHeaderEdits({
     });
   }
 
+  const tile: React.CSSProperties = { flex: 1, minWidth: 0, minHeight: 64, flexDirection: "column", gap: 4, fontSize: 13, padding: "8px 4px" };
+  const off: React.CSSProperties = { ...tile, opacity: 0.45, cursor: "default" };
+  const line2 = [details.city, [details.state, details.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const site = details.website?.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, "");
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: -4 }}>
-        {!editingCompany && (
-          <button type="button" onClick={() => setEditingCompany(true)} className="btn btn-ghost" style={LINK_BTN}>
-            <i className="ph-duotone ph-pencil-simple" />
-            <span>Edit company</span>
-          </button>
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        {mapUrl ? (
+          <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={tile}>
+            <i className="ph-duotone ph-map-pin" style={{ fontSize: 22 }} /><span>Directions</span>
+          </a>
+        ) : (
+          <span className="btn btn-secondary" aria-disabled title="No address on file" style={off}>
+            <i className="ph-duotone ph-map-pin" style={{ fontSize: 22 }} /><span>Directions</span>
+          </span>
         )}
-        {!editingNote && (
-          <button type="button" onClick={openNote} className="btn btn-ghost" style={LINK_BTN}>
-            <i className="ph-duotone ph-note-pencil" />
-            <span>{hasNote ? "Edit note" : "Add note"}</span>
-          </button>
+        {webUrl ? (
+          <a href={webUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={tile}>
+            <i className="ph-duotone ph-globe" style={{ fontSize: 22 }} /><span>Website</span>
+          </a>
+        ) : (
+          <span className="btn btn-secondary" aria-disabled title="No website on file" style={off}>
+            <i className="ph-duotone ph-globe" style={{ fontSize: 22 }} /><span>Website</span>
+          </span>
         )}
+        <button type="button" onClick={() => (editingNote ? setEditingNote(false) : openNote())} className="btn btn-secondary" style={tile} aria-expanded={editingNote}>
+          <i className="ph-duotone ph-note-pencil" style={{ fontSize: 22 }} /><span>{hasNote ? "Edit note" : "Add note"}</span>
+        </button>
       </div>
 
-      {editingCompany && (
-        <CompanyDetailsForm companyId={companyId} details={details} owner={owner} onDone={() => setEditingCompany(false)} />
-      )}
-
-      {editingNote ? (
+      {editingNote && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <textarea
             className="input"
@@ -298,11 +314,52 @@ export function CompanyHeaderEdits({
             </button>
           </div>
         </div>
-      ) : hasNote ? (
-        <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: "var(--neutral-800)", whiteSpace: "pre-wrap", padding: "10px 12px", background: "color-mix(in srgb, var(--accent-700) 6%, transparent)", borderRadius: "var(--radius-md)" }}>
-          {notes}
-        </p>
-      ) : null}
+      )}
+
+      {/* Address and website as text */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 14, color: "var(--neutral-800)", lineHeight: 1.45, paddingTop: 2 }}>
+        {details.address || line2 ? (
+          <>
+            {details.address && <span>{details.address}</span>}
+            {line2 && <span>{line2}</span>}
+          </>
+        ) : (
+          <span style={{ color: "var(--neutral-700)" }}>No address on file</span>
+        )}
+        {site && (
+          <a href={webUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--accent-700)", overflowWrap: "anywhere" }}>{site}</a>
+        )}
+        {details.email && (
+          <a href={`mailto:${details.email}`} style={{ color: "var(--accent-700)", overflowWrap: "anywhere" }}>{details.email}</a>
+        )}
+      </div>
+
+      {editingCompany ? (
+        <CompanyDetailsForm companyId={companyId} details={details} owner={owner} onDone={() => setEditingCompany(false)} />
+      ) : (
+        <button type="button" onClick={() => setEditingCompany(true)} className="btn btn-ghost" style={{ ...LINK_BTN, alignSelf: "flex-start" }}>
+          <i className="ph-duotone ph-pencil-simple" />
+          <span>Edit company</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The company's outreach list: the newest few, with "Show full timeline" to reveal the rest. */
+export function ActivityTimeline({ total, preview, rest }: { total: number; preview: React.ReactNode; rest: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const hasMore = total > 3;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {preview}
+      {open && rest}
+      {hasMore && (
+        <button type="button" onClick={() => setOpen((o) => !o)} className="btn btn-ghost" style={{ alignSelf: "flex-start", paddingLeft: 0, minHeight: 36, fontSize: 14 }}>
+          <i className={`ph-duotone ${open ? "ph-caret-up" : "ph-clock-counter-clockwise"}`} />
+          <span>{open ? "Show less" : `Show full timeline (${total})`}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -453,7 +510,16 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const fullName = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
+
+  // Close the ⋮ menu on Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
 
   function toggleDm() {
     start(async () => {
@@ -485,67 +551,98 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
     );
   }
 
-  const iconBtn: React.CSSProperties = { minHeight: 36, width: 36, padding: 0, justifyContent: "center", fontSize: 18 };
+  const iconBtn: React.CSSProperties = { minHeight: 36, width: 36, padding: 0, justifyContent: "center", fontSize: 20 };
+  const menuItem: React.CSSProperties = { minHeight: 40, justifyContent: "flex-start", gap: 8, padding: "6px 12px", width: "100%", fontSize: 15, borderRadius: "var(--radius-sm)" };
 
   return (
     <div style={{ padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: "var(--radius-lg)", display: "flex", flexDirection: "column", gap: 8 }}>
-      {/* Name · title, with edit/remove in the upper right */}
+      {/* Name · title, with the ⋮ menu (Edit / Delete) in the upper right */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
         <div style={{ minWidth: 0, paddingTop: 6, fontSize: 16, lineHeight: 1.3 }}>
           <span style={{ fontWeight: 600 }}>{fullName}</span>
           {contact.title && <span style={{ fontSize: 14, color: "var(--neutral-700)" }}> · {contact.title}</span>}
         </div>
-        <div style={{ display: "flex", gap: 2, flex: "none", marginRight: -8, marginTop: -2 }}>
-          <button type="button" disabled={pending} onClick={() => { setConfirmingRemove(false); setEditing(true); }} className="btn btn-ghost" style={iconBtn} aria-label={`Edit ${fullName}`} title="Edit">
-            <i className="ph-duotone ph-pencil-simple" />
+        <div style={{ position: "relative", flex: "none", marginRight: -8, marginTop: -2 }}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setMenuOpen((o) => !o)}
+            className="btn"
+            style={{ ...iconBtn, background: "transparent", border: "none" }}
+            aria-label={`Options for ${fullName}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            title="Options"
+          >
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" style={{ color: "var(--neutral-800)" }}>
+              <circle cx="10" cy="4" r="1.8" fill="currentColor" />
+              <circle cx="10" cy="10" r="1.8" fill="currentColor" />
+              <circle cx="10" cy="16" r="1.8" fill="currentColor" />
+            </svg>
           </button>
-          <button type="button" disabled={pending} onClick={() => setConfirmingRemove(true)} className="btn btn-ghost" style={{ ...iconBtn, color: "var(--color-accent-2-700)" }} aria-label={`Remove ${fullName}`} title="Remove">
-            <i className="ph-duotone ph-trash" />
-          </button>
+          {menuOpen && (
+            <>
+              {/* Tap outside to close */}
+              <div onClick={() => setMenuOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 30 }} />
+              <div
+                role="menu"
+                aria-label={`Options for ${fullName}`}
+                style={{
+                  position: "absolute", top: "calc(100% + 4px)", right: 0, zIndex: 31, minWidth: 160,
+                  background: "#fff", border: "1px solid var(--divider)", borderRadius: "var(--radius-md)",
+                  boxShadow: "var(--shadow-lg)", padding: 4, display: "flex", flexDirection: "column",
+                }}
+              >
+                <button type="button" role="menuitem" className="btn btn-ghost" style={menuItem} onClick={() => { setMenuOpen(false); setConfirmingRemove(false); setEditing(true); }}>
+                  <i className="ph-duotone ph-pencil-simple" /><span>Edit</span>
+                </button>
+                <button type="button" role="menuitem" className="btn btn-ghost" style={{ ...menuItem, color: "var(--color-accent-2-700)" }} onClick={() => { setMenuOpen(false); setConfirmingRemove(true); }}>
+                  <i className="ph-duotone ph-trash" /><span>Delete</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Email and phone on one line (wraps on narrow screens) */}
-      {(contact.email || contact.phone) && (
-        <div style={{ display: "flex", flexWrap: "wrap", columnGap: 16, rowGap: 3, fontSize: 14, marginTop: -4 }}>
-          {contact.email && (
-            <a href={`mailto:${contact.email}`} style={{ color: "var(--accent-700)", display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", minWidth: 0, overflowWrap: "anywhere" }}>
-              <i className="ph-duotone ph-envelope-simple" style={{ flex: "none" }} /> {contact.email}
-            </a>
-          )}
-          {contact.phone && (
-            <a href={`tel:${contact.phone}`} style={{ color: "var(--accent-700)", display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", whiteSpace: "nowrap" }}>
-              <i className="ph-duotone ph-phone" /> {contact.phone}
-            </a>
-          )}
-        </div>
-      )}
+      {/* Email, phone and the Decision Maker checkbox on one line (wraps on narrow screens) */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 16, rowGap: 3, fontSize: 14, marginTop: -4 }}>
+        {contact.email && (
+          <a href={`mailto:${contact.email}`} style={{ color: "var(--accent-700)", display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", minWidth: 0, overflowWrap: "anywhere" }}>
+            <i className="ph-duotone ph-envelope-simple" style={{ flex: "none" }} /> {contact.email}
+          </a>
+        )}
+        {contact.phone && (
+          <a href={`tel:${contact.phone}`} style={{ color: "var(--accent-700)", display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", whiteSpace: "nowrap" }}>
+            <i className="ph-duotone ph-phone" /> {contact.phone}
+          </a>
+        )}
+        {/* Decision-maker checkbox: the box or its label toggles it */}
+        <label
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 14,
+            minHeight: 32,
+            whiteSpace: "nowrap",
+            cursor: pending ? "wait" : "pointer",
+            opacity: pending ? 0.6 : 1,
+            userSelect: "none",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={contact.isDecisionMaker}
+            disabled={pending}
+            onChange={toggleDm}
+            style={{ width: 18, height: 18, margin: 0, accentColor: "var(--accent-700)", cursor: "inherit" }}
+          />
+          Decision Maker
+        </label>
+      </div>
 
-      {/* Decision-maker checkbox: the box or its label toggles it */}
-      <label
-        style={{
-          alignSelf: "flex-start",
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 8,
-          fontSize: 14,
-          minHeight: 32,
-          cursor: pending ? "wait" : "pointer",
-          opacity: pending ? 0.6 : 1,
-          userSelect: "none",
-        }}
-      >
-        <input
-          type="checkbox"
-          checked={contact.isDecisionMaker}
-          disabled={pending}
-          onChange={toggleDm}
-          style={{ width: 18, height: 18, margin: 0, accentColor: "var(--accent-700)", cursor: "inherit" }}
-        />
-        Decision Maker
-      </label>
-
-      {/* The trash icon only asks; removal needs a second, deliberate tap. */}
+      {/* Delete in the menu only asks; removal needs a second, deliberate tap. */}
       {confirmingRemove && (
         <div
           role="alertdialog"
