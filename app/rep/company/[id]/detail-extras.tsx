@@ -9,6 +9,7 @@ import {
   setContactDecisionMakerAction,
   saveCompanyNotesAction,
   updateCompanyDetailsAction,
+  assignCompanyAction,
   setCompanyPriorityAction,
   addOpportunityAction,
   updateOpportunityAction,
@@ -23,6 +24,9 @@ import {
 import { showToast } from "@/lib/rep/toast";
 import type { CompanyDetailsRow } from "@/lib/rep/company-details";
 import { fmtPriority } from "@/lib/rep/priority";
+
+/** Owner picker data for the company details form: current owner and the team's active reps. */
+export interface OwnerChoice { current: string | null; reps: { id: string; label: string }[] }
 
 export interface ContactRow {
   id: string;
@@ -110,21 +114,50 @@ export function CompanyDetailsEditor({
   companyId,
   details,
   addPhoneProminent = false,
+  owner,
 }: {
   companyId: string;
   details: CompanyDetailsRow;
   addPhoneProminent?: boolean;
+  owner?: OwnerChoice;
+}) {
+  const [open, setOpen] = useState(false);
+
+  if (!open) {
+    return addPhoneProminent ? (
+      <button type="button" onClick={() => setOpen(true)} className="btn btn-primary" style={{ minHeight: 56, fontSize: 18 }}>
+        <i className="ph-duotone ph-phone-plus" style={{ fontSize: 22 }} />
+        <span>Add phone number</span>
+      </button>
+    ) : (
+      <button type="button" onClick={() => setOpen(true)} className="btn btn-ghost" style={{ alignSelf: "flex-start", paddingLeft: 0, minHeight: 40 }}>
+        <i className="ph-duotone ph-pencil-simple" />
+        <span>Edit company details</span>
+      </button>
+    );
+  }
+  return <CompanyDetailsForm companyId={companyId} details={details} owner={owner} focusPhone={addPhoneProminent} onDone={() => setOpen(false)} />;
+}
+
+/** The company details form itself (opened by CompanyDetailsEditor or the header's "Edit company"). */
+function CompanyDetailsForm({
+  companyId,
+  details,
+  focusPhone = false,
+  owner,
+  onDone,
+}: {
+  companyId: string;
+  details: CompanyDetailsRow;
+  focusPhone?: boolean;
+  owner?: OwnerChoice;
+  onDone: () => void;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [open, setOpen] = useState(false);
   const [f, setF] = useState<DetailDraft>(() => toDraft(details));
+  const [ownerId, setOwnerId] = useState(owner?.current ?? "");
   const set = (k: keyof DetailDraft) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
-
-  function begin() {
-    setF(toDraft(details));
-    setOpen(true);
-  }
 
   function save() {
     start(async () => {
@@ -133,23 +166,14 @@ export function CompanyDetailsEditor({
         industryPrimary: f.industryPrimary,
         totalVehicles: toCount(f.totalVehicles), truckCount: toCount(f.truckCount), vanCount: toCount(f.vanCount),
       });
+      if (res.error) { showToast(res.error); return; }
+      if (owner && ownerId && ownerId !== (owner.current ?? "")) {
+        const a = await assignCompanyAction(companyId, ownerId);
+        if (a.error) { showToast(a.error); router.refresh(); return; }
+      }
       if (res.error) showToast(res.error);
-      else { setOpen(false); showToast("Company details saved."); router.refresh(); }
+      else { onDone(); showToast("Company details saved."); router.refresh(); }
     });
-  }
-
-  if (!open) {
-    return addPhoneProminent ? (
-      <button type="button" onClick={begin} className="btn btn-primary" style={{ minHeight: 56, fontSize: 18 }}>
-        <i className="ph-duotone ph-phone-plus" style={{ fontSize: 22 }} />
-        <span>Add phone number</span>
-      </button>
-    ) : (
-      <button type="button" onClick={begin} className="btn btn-ghost" style={{ alignSelf: "flex-start", paddingLeft: 0, minHeight: 40 }}>
-        <i className="ph-duotone ph-pencil-simple" />
-        <span>Edit company details</span>
-      </button>
-    );
   }
 
   const input = (k: keyof DetailDraft, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
@@ -161,7 +185,16 @@ export function CompanyDetailsEditor({
   return (
     <div style={{ padding: 14, border: "1px solid var(--divider)", borderRadius: "var(--radius-lg)", display: "flex", flexDirection: "column", gap: 12 }}>
       <h4 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>Company details</h4>
-      {input("phone", "Phone", { inputMode: "tel", autoComplete: "off", placeholder: "(555) 555-5555", autoFocus: addPhoneProminent })}
+      {owner && (
+        <Field label="Owner">
+          <select className="input" value={ownerId} onChange={(e) => setOwnerId(e.target.value)} style={{ minHeight: 44, fontSize: 15 }}>
+            {!owner.current && <option value="">Unassigned</option>}
+            {owner.current && !owner.reps.some((r) => r.id === owner.current) && <option value={owner.current}>Current owner (inactive)</option>}
+            {owner.reps.map((r) => (<option key={r.id} value={r.id}>{r.label}</option>))}
+          </select>
+        </Field>
+      )}
+      {input("phone", "Phone", { inputMode: "tel", autoComplete: "off", placeholder: "(555) 555-5555", autoFocus: focusPhone })}
       {input("website", "Website", { inputMode: "url", autoCapitalize: "none", placeholder: "example.com" })}
       {input("address", "Street address")}
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.6fr) minmax(0,0.7fr) minmax(0,1fr)", gap: 10 }}>
@@ -179,10 +212,97 @@ export function CompanyDetailsEditor({
         <button type="button" disabled={pending} onClick={save} className="btn btn-primary" style={{ minHeight: 44 }}>
           {pending ? "Saving…" : "Save details"}
         </button>
-        <button type="button" disabled={pending} onClick={() => setOpen(false)} className="btn btn-ghost" style={{ minHeight: 44 }}>
+        <button type="button" disabled={pending} onClick={onDone} className="btn btn-ghost" style={{ minHeight: 44 }}>
           Cancel
         </button>
       </div>
+    </div>
+  );
+}
+
+const LINK_BTN: React.CSSProperties = { paddingLeft: 0, paddingRight: 6, minHeight: 36, fontSize: 14 };
+
+/**
+ * Rep company header, right under the address: "Edit company" and "Add note" /
+ * "Edit note" links. Edit company opens the details form here; the note link
+ * opens a notes box. A saved note shows here, between the address and the fleet.
+ */
+export function CompanyHeaderEdits({
+  companyId,
+  details,
+  notes,
+  owner,
+}: {
+  companyId: string;
+  details: CompanyDetailsRow;
+  notes: string | null;
+  owner?: OwnerChoice;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [editingCompany, setEditingCompany] = useState(false);
+  const [editingNote, setEditingNote] = useState(false);
+  const [value, setValue] = useState(notes ?? "");
+  const hasNote = !!notes?.trim();
+
+  function openNote() {
+    setValue(notes ?? "");
+    setEditingNote(true);
+  }
+  function saveNote() {
+    start(async () => {
+      const res = await saveCompanyNotesAction(companyId, value);
+      if (res.error) showToast(res.error);
+      else { setEditingNote(false); showToast(value.trim() ? "Note saved." : "Note removed."); router.refresh(); }
+    });
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: -4 }}>
+        {!editingCompany && (
+          <button type="button" onClick={() => setEditingCompany(true)} className="btn btn-ghost" style={LINK_BTN}>
+            <i className="ph-duotone ph-pencil-simple" />
+            <span>Edit company</span>
+          </button>
+        )}
+        {!editingNote && (
+          <button type="button" onClick={openNote} className="btn btn-ghost" style={LINK_BTN}>
+            <i className="ph-duotone ph-note-pencil" />
+            <span>{hasNote ? "Edit note" : "Add note"}</span>
+          </button>
+        )}
+      </div>
+
+      {editingCompany && (
+        <CompanyDetailsForm companyId={companyId} details={details} owner={owner} onDone={() => setEditingCompany(false)} />
+      )}
+
+      {editingNote ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <textarea
+            className="input"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            rows={3}
+            autoFocus
+            placeholder="Notes about this company — context, history, anything useful for the next call."
+            style={{ fontSize: 15, lineHeight: 1.5, resize: "vertical", minHeight: 84 }}
+          />
+          <div style={{ display: "flex", gap: 10 }}>
+            <button type="button" disabled={pending} onClick={saveNote} className="btn btn-primary" style={{ minHeight: 40 }}>
+              {pending ? "Saving…" : "Save note"}
+            </button>
+            <button type="button" disabled={pending} onClick={() => setEditingNote(false)} className="btn btn-ghost" style={{ minHeight: 40 }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : hasNote ? (
+        <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: "var(--neutral-800)", whiteSpace: "pre-wrap", padding: "10px 12px", background: "color-mix(in srgb, var(--accent-700) 6%, transparent)", borderRadius: "var(--radius-md)" }}>
+          {notes}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -45,9 +45,9 @@ class SmartyAddressChecker:
     def check(self, query: AddressQuery) -> AddressResult:
         import httpx  # lazy so stub-only runs need no httpx
 
+        # Credentials go in a Basic auth header, not the query string, so they
+        # never show up in error messages or logs (httpx errors print the URL).
         params = {
-            "auth-id": self._auth_id,
-            "auth-token": self._auth_token,
             "street": query.street,
             "city": query.city,
             "state": query.state,
@@ -59,7 +59,7 @@ class SmartyAddressChecker:
             params["secondary"] = query.unit
 
         def _do():
-            resp = httpx.get(self._URL, params=params, timeout=15.0)
+            resp = httpx.get(self._URL, params=params, auth=(self._auth_id, self._auth_token), timeout=15.0)
             resp.raise_for_status()
             return resp.json()
 

@@ -1,12 +1,11 @@
 import Link from "next/link";
-import { LEAD_SOURCE_LABEL } from "@/lib/import/engine";
 import { notFound } from "next/navigation";
 import { requireRep } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { LogOutcomeForm } from "./log-form";
-import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection, PriorityPicker } from "./detail-extras";
+import { CompanyHeaderEdits, CompanyDetailsEditor, ContactsSection, OpportunitiesSection, PriorityPicker } from "./detail-extras";
 import { pickCompanyDetails } from "@/lib/rep/company-details";
 import { MessageBubbles } from "../../message-bubbles";
 
@@ -25,13 +24,14 @@ export default async function RepCompanyPage({
   const isMine = company.ownerUserId === ctx.userId;
   const ownerLabel = isMine ? "You" : company.ownerUserId ? company.ownerName?.trim() || company.ownerEmail || "Another rep" : "Unassigned";
 
-  const [interactions, queue, distributor, contacts, opps, messages] = await Promise.all([
+  const [interactions, queue, distributor, contacts, opps, messages, teamReps] = await Promise.all([
     data.listInteractions(ctx, id),
     data.listRepQueue(ctx),
     data.getDistributorById(ctx.distributorId!),
     data.listContacts(ctx, id),
     data.listOpportunities(ctx, id, { limit: 3, offset: 0 }),
     data.listActiveMessages(ctx),
+    data.listTeamReps(ctx),
   ]);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -58,6 +58,11 @@ export default async function RepCompanyPage({
       : company.lifecycleState === "customer"
         ? ["Existing customer", "tag-neutral"]
         : ["Prospect", "tag-accent"];
+
+  const owner = {
+    current: company.ownerUserId,
+    reps: teamReps.map((r) => ({ id: r.id, label: r.id === ctx.userId ? `${r.name?.trim() || r.email} (you)` : r.name?.trim() || r.email })),
+  };
 
   const tel = company.phone ? "tel:" + company.phone.replace(/\D/g, "") : undefined;
   const mapUrl = company.address
@@ -103,15 +108,15 @@ export default async function RepCompanyPage({
             </h2>
             <PriorityPicker companyId={company.id} score={company.priorityScore} />
           </div>
-          {company.industryPrimary && (
-            <div style={{ fontSize: 14, color: "var(--neutral-800)" }}>
-              {company.industryPrimary}
-            </div>
-          )}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: -2 }}>
+            <span className={`tag ${stateClass}`}>{stateLabel}</span>
+            {company.industryPrimary && <span className="tag tag-neutral">{company.industryPrimary}</span>}
+            <span className="tag tag-neutral">Owner: {ownerLabel}</span>
+          </div>
           <div style={{ fontSize: 14, color: "var(--neutral-800)" }}>
             {[company.address, company.city, company.state, company.zip].filter(Boolean).join(", ")}
           </div>
-          <div style={{ fontSize: 12, color: "var(--neutral-700)" }}>Source: {LEAD_SOURCE_LABEL[company.leadSource]}</div>
+          <CompanyHeaderEdits companyId={company.id} details={pickCompanyDetails(company)} notes={company.notes} owner={owner} />
           {(total > 0 || company.fleetMix != null) && (
             <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingTop: 4 }}>
               <div style={{ display: "flex", gap: 20, alignItems: "baseline" }}>
@@ -128,10 +133,6 @@ export default async function RepCompanyPage({
               )}
             </div>
           )}
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 2 }}>
-            <span className={`tag ${stateClass}`}>{stateLabel}</span>
-            <span className="tag tag-neutral">Owner: {ownerLabel}</span>
-          </div>
         </div>
 
         {/* Call actions */}
@@ -143,7 +144,7 @@ export default async function RepCompanyPage({
             </a>
           ) : (
             // No phone: the editor's "Add phone number" button takes the call button's place.
-            <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} addPhoneProminent />
+            <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} addPhoneProminent owner={owner} />
           )}
           <div style={{ display: "flex", gap: 10 }}>
             <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ flex: 1, minHeight: 44 }}>
@@ -155,14 +156,23 @@ export default async function RepCompanyPage({
               Website
             </a>
           </div>
-          {company.phone && <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} />}
         </div>
 
-        {/* Notes — rep-editable, at the top of the record */}
-        <CompanyNotes companyId={company.id} initial={company.notes} />
+        {/* Log outcome */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <h3 style={{ margin: 0, color: "var(--accent-700)", display: "flex", alignItems: "center", gap: 8, fontSize: 25, fontWeight: 600 }}>
+            <i className="ph-duotone ph-phone-call" style={{ fontSize: 26 }} />
+            <span>Log Outcome</span>
+          </h3>
+          <LogOutcomeForm companyId={company.id} />
+        </div>
 
-        {/* Attempts / Last / Next */}
+        {/* Activity: attempts / last / next, then the outreach history */}
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <h3 style={{ margin: 0, color: "var(--accent-700)", display: "flex", alignItems: "center", gap: 8, fontSize: 25, fontWeight: 600 }}>
+            <i className="ph-duotone ph-clock-counter-clockwise" style={{ fontSize: 26 }} />
+            <span>Activity</span>
+          </h3>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 12 }}>
             <Stat label="Attempts" value={String(interactions.length)} />
             <Stat label="Last" value={lastLabel} small />
@@ -170,7 +180,6 @@ export default async function RepCompanyPage({
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <h5 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Activity</h5>
             {interactions.length === 0 && (
               <span style={{ fontSize: 14, color: "var(--neutral-700)" }}>No recorded outreach yet.</span>
             )}
@@ -190,15 +199,6 @@ export default async function RepCompanyPage({
               );
             })}
           </div>
-        </div>
-
-        {/* Log outcome */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <h3 style={{ margin: 0, color: "var(--accent-700)", display: "flex", alignItems: "center", gap: 8, fontSize: 25, fontWeight: 600 }}>
-            <i className="ph-duotone ph-phone-call" style={{ fontSize: 26 }} />
-            <span>Log Outcome</span>
-          </h3>
-          <LogOutcomeForm companyId={company.id} />
         </div>
 
         <ContactsSection companyId={company.id} contacts={contacts} />
