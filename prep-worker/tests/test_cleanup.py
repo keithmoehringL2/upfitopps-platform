@@ -84,5 +84,17 @@ check("addr valid", c.classify_address(True, True), "valid")
 check("addr undeliverable", c.classify_address(True, False), "undeliverable")
 check("addr no match", c.classify_address(False, False), "no_match")
 
+# final company address flag
+F = c.company_address_flag
+check("flag valid", F("1400 E 6th St", "78702", [("1400 E 6th St", "78702", "valid")]), None)
+check("flag valid case/space", F("1400  e 6th st", "78702", [("1400 E 6th St", "78702-3304", "valid")]), None)
+check("flag no match", F("9 Nowhere Rd", "78702", [("9 Nowhere Rd", "78702", "no_match")]), "no_match")
+check("flag undeliverable", F("1 Main St", "78702", [("1 Main St", "78702", "undeliverable")]), "undeliverable")
+check("flag missing street", F("", "78702", [("", "78702", None)]), "missing")
+check("flag other member valid only", F("1 Main St", "78702", [("2 Oak St", "78702", "valid"), ("1 Main St", "78702", "no_match")]), "no_match")
+check("flag any matching valid wins", F("1 Main St", "78702", [("1 Main St", "78702", "no_match"), ("1 Main St", "78702", "valid")]), None)
+check("flag zip differs", F("1 Main St", "78701", [("1 Main St", "78702", "valid")]), "unchecked")
+check("flag never checked", F("1 Main St", "78702", [("1 Main St", "78702", None)]), "unchecked")
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

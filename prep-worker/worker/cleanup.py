@@ -225,6 +225,26 @@ def classify_address(matched: bool, deliverable: bool) -> str:
     return "valid" if deliverable else "undeliverable"
 
 
+def company_address_flag(
+    street: Optional[str], zip5: Optional[str], members: list[tuple[Optional[str], Optional[str], Optional[str]]]
+) -> Optional[str]:
+    """Final address review flag for an assembled company. `members` are its source
+    records as (street, zip5, address_status). The company's address passed only
+    if a member with that same street and ZIP was checked 'valid'. Returns None
+    when it passed, else the reason: 'missing' (no street), or the matching
+    member's status ('no_match' / 'undeliverable'), or 'unchecked'."""
+    key = lambda s: " ".join((s or "").lower().split())
+    if not key(street):
+        return "missing"
+    same = [st for (s, z, st) in members if key(s) == key(street) and (z or "")[:5] == (zip5 or "")[:5]]
+    if "valid" in same:
+        return None
+    for st in ("no_match", "undeliverable"):
+        if st in same:
+            return st
+    return "unchecked"
+
+
 # ── industry ─────────────────────────────────────────────────────────────────
 def map_industry(
     label: Optional[str],

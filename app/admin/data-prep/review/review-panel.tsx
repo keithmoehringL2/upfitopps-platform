@@ -128,6 +128,7 @@ function itemType(it: ReviewItem): string {
   if (it.queue === "M4") {
     if (kind === "site_blocked") return "site_blocked";
     if (kind === "site_location") return "site_location";
+    if (kind === "address_check") return "address";
     return "identity";
   }
   if (it.queue === "M5") return "contact";
@@ -137,6 +138,7 @@ const TYPE_LABELS: Record<string, string> = {
   duplicate: "Possible duplicate",
   site_blocked: "Website blocked",
   site_location: "Address differs (site vs Google)",
+  address: "Address not verified",
   identity: "Name / identity",
   contact: "Contact spot-check",
   M2: "List confirmations", M3: "VIO entity check", M6: "Preview errors",
@@ -159,6 +161,12 @@ function itemTitle(it: ReviewItem): string {
     return "Website location differs from the Google listing";
   }
   if (kind === "site_blocked") return "Website couldn't be read (blocked) — verify in a browser";
+  if (kind === "address_check") {
+    if (reason === "no_match") return "Address not found by USPS (Smarty) — look it up and correct it";
+    if (reason === "undeliverable") return "USPS says this address isn't deliverable — look it up and correct it";
+    if (reason === "missing") return "No street address — look it up and add it";
+    return "Address wasn't verified — look it up and confirm it";
+  }
   if (it.queue === "M1") return "Possible duplicate — two records may be the same company";
   if (it.queue === "M4") return "Business name / identity needs confirming";
   if (it.queue === "M5") return "Contact spot-check";
@@ -306,6 +314,16 @@ function ReviewFormCard({ item, onReload }: { item: ReviewItem; onReload: () => 
         </div>
       )}
 
+      {p.kind === "address_check" && (
+        <a
+          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([co.name, co.address, co.city, co.state, co.zip5].filter(Boolean).join(", "))}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ fontSize: 13, color: "var(--accent-700)", alignSelf: "flex-start" }}
+        >
+          Look up on Google Maps ↗
+        </a>
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "2.2fr 1.3fr 0.7fr 0.9fr", gap: 6 }}>
         <InlineField value={co.address} onChange={(v) => setField("address", v)} placeholder="Street" style={{ fontSize: 13 }} />
         <InlineField value={co.city} onChange={(v) => setField("city", v)} placeholder="City" style={{ fontSize: 13 }} />

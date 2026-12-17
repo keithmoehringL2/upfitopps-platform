@@ -1317,11 +1317,62 @@ def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     return len(comp_rows)
 
 
+@register("flag_addresses")
+def flag_addresses(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """Last cleanup step for every processor (VIO, local search, client): open an
+    M4 review item for each company whose final address didn't pass the USPS
+    check (Smarty) — no match, undeliverable, never checked, or no street — so a
+    reviewer looks it up by hand. Cohort-excluded companies are skipped.
+    Idempotent per run. Returns items opened."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    companies = conn.execute(
+        "SELECT id, distributor_id, name, address, city, state, zip5 FROM prep_companies "
+        "WHERE run_id=%s AND NOT excluded_from_cohort",
+        (run_id,),
+    ).fetchall()
+    members: dict[Any, list] = {}
+    for m in conn.execute(
+        "SELECT l.company_id, s.street, s.zip5, s.address_status FROM prep_company_links l "
+        "JOIN prep_source_records s ON s.id = l.source_record_id "
+        "JOIN prep_companies c ON c.id = l.company_id WHERE c.run_id=%s",
+        (run_id,),
+    ).fetchall():
+        members.setdefault(m["company_id"], []).append((m["street"], m["zip5"], m["address_status"]))
+
+    opened = 0
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue='M4' AND payload->>'kind'='address_check'",
+            (run_id,),
+        )
+        for c in companies:
+            reason = cleanup.company_address_flag(c["address"], c["zip5"], members.get(c["id"], []))
+            if not reason:
+                continue
+            conn.execute(
+                "INSERT INTO prep_review_items (run_id, distributor_id, queue, company_ids, payload, status) "
+                "VALUES (%s,%s,'M4',%s,%s,'open')",
+                (
+                    run_id, c["distributor_id"], json.dumps([str(c["id"])]),
+                    json.dumps({
+                        "kind": "address_check", "reason": reason, "record_name": c["name"],
+                        "address": {"street": c["address"], "city": c["city"], "state": c["state"], "zip5": c["zip5"]},
+                    }),
+                ),
+            )
+            opened += 1
+    log.info("flag_addresses run=%s flagged=%s of %s", run_id, opened, len(companies))
+    return opened
+
+
 # The LS pipeline, in PRD order: discover → verify/crawl the website →
 # website-as-source-of-truth for address/phone → contacts → address check
-# (USPS-standardize the chosen address) → assemble (dedupe + priority) → export.
+# (USPS-standardize the chosen address) → assemble (dedupe + priority) → flag
+# addresses that didn't pass the check for manual review → export.
 _LS_STAGES = (local_search_discovery, clean_up, website_discovery, website_crawl,
-              name_check, site_contact, extract_contacts, address_check, assemble_companies)
+              name_check, site_contact, extract_contacts, address_check, assemble_companies,
+              flag_addresses)
 
 
 @register("local_search")
@@ -1456,7 +1507,8 @@ def vio_ingest(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
 
 _VIO_STAGES = (vio_ingest, clean_up, places_lookup, website_discovery, website_crawl,
-               name_check, site_contact, extract_contacts, address_check, assemble_companies)
+               name_check, site_contact, extract_contacts, address_check, assemble_companies,
+               flag_addresses)
 
 
 @register("vio")
@@ -1738,7 +1790,8 @@ def client_field_values(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 # check → fill blanks from the verified site → website contacts → address check →
 # dedupe + priority → provenance → export.
 _CLIENT_STAGES = (clean_up, client_prepare, client_places, website_discovery, website_crawl, name_check,
-                  client_site_fill, extract_contacts, address_check, assemble_companies, client_field_values)
+                  client_site_fill, extract_contacts, address_check, assemble_companies, client_field_values,
+                  flag_addresses)
 
 
 @register("client")
