@@ -400,12 +400,17 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     start(async () => {
       await ensureContactSpotCheckAction(id); // M5: top 10% by priority with contacts
       setItems(reviewable(await listReviewItemsAction(id)));
+      setRuns(await listRunsAction(distId || undefined, tool)); // status may have changed
     });
   }
 
   function reloadItems() {
     if (!runId) return;
-    start(async () => { setItems(reviewable(await listReviewItemsAction(runId))); setMsg(null); });
+    start(async () => {
+      setItems(reviewable(await listReviewItemsAction(runId)));
+      setRuns(await listRunsAction(distId || undefined, tool)); // a finished review marks the run complete
+      setMsg(null);
+    });
   }
 
   function resolve(item: ReviewItem, decision: "resolved" | "skipped", act?: "exclude" | "keep_separate" | "merge") {
@@ -424,6 +429,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
       const r = await resolveReviewItemAction(item.id, decision, reason, act);
       if ("error" in r) { setMsg(`Couldn't save: ${r.error}`); return; }
       setItems(reviewable(await listReviewItemsAction(runId)));
+      setRuns(await listRunsAction(distId || undefined, tool)); // a finished review marks the run complete
       setMsg(null); setErrId(null);
     });
   }

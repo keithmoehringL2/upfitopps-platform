@@ -229,6 +229,30 @@ export async function queueLabelsAction(): Promise<Record<string, string>> {
   return QUEUE_LABELS;
 }
 
+/** Keep a reviewed run's status in step with its review queue: a run in review
+ * with nothing left open becomes complete, and a complete run that gains an open
+ * item (e.g. the M5 spot-check, created when the panel first opens it) goes back
+ * to review. The hidden "unknown abbreviations" list doesn't count. Runs that are
+ * pending, running, failed or canceled are left alone. */
+async function syncRunReviewStatus(runId: string): Promise<void> {
+  const prep = getPrepDb();
+  const run = (await prep.select({ status: prepRuns.status }).from(prepRuns).where(eq(prepRuns.id, runId)).limit(1))[0];
+  if (!run || (run.status !== "review" && run.status !== "complete")) return;
+  const open = (await prep
+    .select({ n: sql<number>`count(*)::int` })
+    .from(prepReviewItems)
+    .where(and(
+      eq(prepReviewItems.runId, runId),
+      eq(prepReviewItems.status, "open"),
+      sql`coalesce(${prepReviewItems.payload}->>'kind', '') <> 'vio_abbreviations'`,
+    )))[0]?.n ?? 0;
+  const next = open > 0 ? "review" : "complete";
+  if (next === run.status) return;
+  await prep.update(prepRuns)
+    .set({ status: next, finishedAt: next === "complete" ? new Date() : null, updatedAt: new Date() })
+    .where(eq(prepRuns.id, runId));
+}
+
 /** M5 (RV-1): a contact spot-check of the top 10% of companies by priority that
  * have at least one contact. Idempotent — only creates items that don't exist. */
 export async function ensureContactSpotCheckAction(runId: string): Promise<{ created: number } | { error: string }> {
@@ -269,6 +293,7 @@ export async function ensureContactSpotCheckAction(runId: string): Promise<{ cre
     });
     created++;
   }
+  if (created) await syncRunReviewStatus(runId);
   return { created };
 }
 
@@ -516,6 +541,7 @@ export async function resolveReviewItemAction(
       .set({ pipelineState: "ready", holdReason: null })
       .where(and(inArray(prepCompanies.id, companyIds), eq(prepCompanies.pipelineState, "in_progress")));
   }
+  if (item.runId) await syncRunReviewStatus(item.runId);
   return { ok: true };
 }
 

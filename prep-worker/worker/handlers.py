@@ -147,6 +147,14 @@ def address_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     return processed
 
 
+# Open review items that keep a run in "review". The "unknown abbreviations" list
+# (M2 vio_abbreviations) is hidden from reviewers, so it doesn't count.
+_OPEN_REVIEWS_SQL = (
+    "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open' "
+    "AND coalesce(payload->>'kind', '') <> 'vio_abbreviations'"
+)
+
+
 def _run_target_states(conn: psycopg.Connection, run_id: Any) -> set[str]:
     row = conn.execute("SELECT target_states FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
     return region.target_states(row["target_states"] if row else None)
@@ -1330,7 +1338,7 @@ def local_search(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         stage(conn, job)
     exported = export_run(conn, job)
     open_reviews = conn.execute(
-        "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open'", (run_id,)
+        _OPEN_REVIEWS_SQL, (run_id,)
     ).fetchone()["n"]
     conn.execute(
         "UPDATE prep_runs SET status=%s, finished_at=now() WHERE id=%s",
@@ -1465,7 +1473,7 @@ def vio_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         stage(conn, job)
     exported = export_run(conn, job)
     open_reviews = conn.execute(
-        "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open'", (run_id,)
+        _OPEN_REVIEWS_SQL, (run_id,)
     ).fetchone()["n"]
     conn.execute(
         "UPDATE prep_runs SET status=%s, finished_at=now() WHERE id=%s",
@@ -1746,7 +1754,7 @@ def client_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         stage(conn, job)
     exported = export_run(conn, job)
     open_reviews = conn.execute(
-        "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open'", (run_id,)
+        _OPEN_REVIEWS_SQL, (run_id,)
     ).fetchone()["n"]
     conn.execute(
         "UPDATE prep_runs SET status=%s, finished_at=now() WHERE id=%s",
