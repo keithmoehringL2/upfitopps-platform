@@ -54,6 +54,11 @@ export const companyStateEnum = pgEnum("company_state", [
 
 export const suppressionEnum = pgEnum("suppression_kind", ["remove", "dnc"]);
 
+// Where a company's record came from. Ranked local_search < vio < customer_data:
+// a higher source takes a record over (the distributor's own customer data owns
+// a company VIO also found), never the reverse. Manual entries are customer_data.
+export const leadSourceEnum = pgEnum("lead_source", ["local_search", "vio", "customer_data"]);
+
 // Who set a company's current follow-up date: the rep chose it, or the system
 // assigned the outcome's default cadence. Both now live on followUpDate, so the
 // source can't be inferred from which column is set.
@@ -247,6 +252,8 @@ export const company = pgTable(
     sourceProgramId: uuid("source_program_id").references(
       () => manufacturerProgram.id,
     ),
+    // Lead source (see leadSourceEnum). Only ever moves up the ranking.
+    leadSource: leadSourceEnum("lead_source").notNull().default("customer_data"),
 
     lifecycleState: companyStateEnum("lifecycle_state").notNull().default("prospect"),
     suppressed: suppressionEnum("suppressed"),

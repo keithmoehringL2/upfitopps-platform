@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LEAD_SOURCE_LABEL } from "@/lib/import/engine";
 import { notFound } from "next/navigation";
 import { requireRep } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
@@ -106,6 +107,7 @@ export default async function RepCompanyPage({
           <div style={{ fontSize: 14, color: "var(--neutral-800)" }}>
             {[company.address, company.city, company.state, company.zip].filter(Boolean).join(", ")}
           </div>
+          <div style={{ fontSize: 12, color: "var(--neutral-700)" }}>Source: {LEAD_SOURCE_LABEL[company.leadSource]}</div>
           {(total > 0 || company.fleetMix != null) && (
             <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingTop: 4 }}>
               <div style={{ display: "flex", gap: 20, alignItems: "baseline" }}>

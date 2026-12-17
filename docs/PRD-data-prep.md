@@ -141,9 +141,10 @@ Requirements are numbered by area so build tickets and tests can refer to them. 
 
 **Standard output format (OF)**
 
-- **OF-1** Every tool exports `companies.csv` and `contacts.csv` in one standard format: the platform's import columns plus pipeline columns. The importer auto-maps every column that has a platform field, including `company_id` (updates that company), `status` (prospect / customer), Place ID, latitude and longitude. It labels the rest as prep details and doesn't store them (source, website status, identity status, `source_program_id`, `excluded_from_cohort`, collection dates, priority signals). *(Updated 2026-12-17.)*
+- **OF-1** Every tool exports `companies.csv` and `contacts.csv` in one standard format: the platform's import columns plus pipeline columns. The importer auto-maps every column that has a platform field, including `company_id` (updates that company), `status` (prospect / customer), Place ID, latitude, longitude and `source` (the company's lead source). It labels the rest as prep details and doesn't store them (website status, identity status, `source_program_id`, `excluded_from_cohort`, collection dates, priority signals). *(Updated 2026-12-17.)*
 - **OF-2** Every company has a company ID. Processors create new IDs; the merger keeps a platform ID when a record matches one, and creates new IDs otherwise.
 - **OF-3** Any tool's output can be imported directly or used as merger input.
+- **OF-4** Every platform company has a lead source: Local Search, VIO or Customer Data, ranked in that order. A higher source takes a record over and a lower one never does, so a client's customer data owns a company VIO also found. A file with no `source` column, and any company entered by hand, is Customer Data. *(Decided 2026-12-17.)*
 
 **Shared components (SH)**
 

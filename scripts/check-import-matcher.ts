@@ -1,4 +1,4 @@
-import { runDryRun, runContactsDryRun, autoMap, autoMapContacts, type DryRunContext, type ExistingCompany } from "@/lib/import/engine";
+import { runDryRun, runContactsDryRun, autoMap, autoMapContacts, higherSource, type DryRunContext, type ExistingCompany } from "@/lib/import/engine";
 import { COMPANY_COLUMNS } from "@/lib/prep/of-columns";
 import type { MatchTarget } from "@/lib/match/suggest";
 
@@ -128,7 +128,8 @@ const check = (name: string, cond: boolean, extra = "") => { (cond ? pass++ : fa
     industry: "vio_industry", fleet_mix: "model_mix", company_ref: "company_ref",
   };
   check("J export columns auto-map", Object.entries(want).every(([h, f]) => m[h] === f), JSON.stringify(m));
-  check("J prep-only columns left out", m.source === "" && m.priority_signals === "" && m.identity_status === "");
+  check("J source maps to lead source", m.source === "source");
+  check("J prep-only columns left out", m.priority_signals === "" && m.identity_status === "");
 }
 
 // K) status, Place ID and coordinates carry through; a bad status errors.
@@ -159,6 +160,24 @@ const check = (name: string, cond: boolean, extra = "") => { (cond ? pass++ : fa
   const r2 = d.records.find((r) => r.label === "Other Co")!;
   check("L id match updates that company", r1.status === "update" && r1.matchCompanyId === "c-1");
   check("L unknown id falls through to create", r2.status === "create" && r2.matchCompanyId === null);
+}
+
+// M) Lead source: export values normalize; the higher source wins in-file; junk errors.
+{
+  const H = ["company_name", "address", "zip", "website", "source"];
+  const d = runDryRun([H,
+    ["Acme", "1 Main St", "77001", "acme.com", "vio"],
+    ["Acme", "1 Main St", "77001", "acme.com", "local_search"], // same company, lower source
+    ["Bolt", "2 Main St", "77001", "", "client"],
+    ["Cog", "3 Main St", "77001", "", ""],
+    ["Dud", "4 Main St", "77001", "", "facebook"],
+  ], autoMap(H), ctx([]));
+  const by = (n: string) => d.records.find((r) => r.label === n)!;
+  check("M in-file keeps the higher source", by("Acme").leadSource === "vio");
+  check("M client → customer data", by("Bolt").leadSource === "customer_data");
+  check("M blank → null (defaults to customer data)", by("Cog").leadSource === null);
+  check("M unknown source errors", d.errors.some((e) => e.label === "Dud" && e.code === "invalid_source"));
+  check("M ranking", higherSource("vio", "local_search") === "vio" && higherSource("vio", "customer_data") === "customer_data" && higherSource(null, "vio") === "vio");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

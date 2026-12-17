@@ -31,6 +31,7 @@ import {
 import { parseCsv } from "../import/csv";
 import {
   runDryRun,
+  higherSource,
   runContactsDryRun,
   type DryRunContext,
   type ExistingCompany,
@@ -1354,6 +1355,7 @@ export const data = {
               distributorId, rootDomain: rec.rootDomain, ...descriptiveFields(rec.fields),
               ownerUserId: rec.ownerUserId, sourceProgramId: rec.sourceProgramId,
               lifecycleState: rec.lifecycleState ?? "prospect",
+              leadSource: rec.leadSource ?? "customer_data",
             })
             .returning({ id: company.id });
           changeRows.push({ importBatchId: batch.id, companyId: ins.id, contactId: null, wasInsert: true, before: null });
@@ -1376,6 +1378,13 @@ export const data = {
         if (rec.lifecycleState === "customer" && ex.lifecycleState === "prospect") {
           set.lifecycleState = "customer";
           before.lifecycleState = ex.lifecycleState;
+        }
+        // Lead source only moves up (Local Search < VIO < Customer Data). A file
+        // with no source column is the distributor's own data.
+        const incomingSource = rec.leadSource ?? "customer_data";
+        if (higherSource(ex.leadSource, incomingSource) !== ex.leadSource) {
+          set.leadSource = incomingSource;
+          before.leadSource = ex.leadSource;
         }
         if (merge && rec.rootDomain) set.rootDomain = rec.rootDomain; // fill domain if the match had one
         if (overrides.owner) set.ownerUserId = rec.ownerUserId;
@@ -2315,6 +2324,7 @@ export const data = {
         state: t(fields.state), zip: t(fields.zip), industryPrimary: t(fields.industryPrimary),
         totalVehicles: fields.totalVehicles ?? null, truckCount: fields.truckCount ?? null, vanCount: fields.vanCount ?? null,
         fleetMix: t(fields.fleetMix),
+        leadSource: "customer_data", // anything entered by hand is the distributor's own data
       })
       .returning({ id: company.id });
     await writeAudit(db, {

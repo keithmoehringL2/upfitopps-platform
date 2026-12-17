@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LEAD_SOURCE_LABEL } from "@/lib/import/engine";
 import { notFound } from "next/navigation";
 import { requireRole, getCurrentUser } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
@@ -93,6 +94,7 @@ export default async function ManagerCompanyPage({
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 4 }}>
               <span className={`tag ${stateClass}`}>{stateLabel}</span>
               <span className="tag tag-neutral">Owner: {ownerEmail ?? "Unassigned"}</span>
+              <span className="tag tag-neutral" title="Where this record came from (Local Search < VIO < Customer Data)">Source: {LEAD_SOURCE_LABEL[company.leadSource]}</span>
             </div>
           </div>
           <PriorityPicker companyId={company.id} score={company.priorityScore} size={34} />

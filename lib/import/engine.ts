@@ -63,12 +63,34 @@ export const IMPORT_FIELDS: ImportField[] = [
   { key: "place_id", label: "Google Place ID", required: false },
   { key: "latitude", label: "Latitude", required: false },
   { key: "longitude", label: "Longitude", required: false },
+  { key: "source", label: "Lead source (VIO / Local search / Customer data)", required: false },
 ];
+
+// Lead source ranking: a higher source takes a record over, never the reverse.
+export type LeadSource = "local_search" | "vio" | "customer_data";
+export const LEAD_SOURCE_RANK: Record<LeadSource, number> = { local_search: 1, vio: 2, customer_data: 3 };
+export const LEAD_SOURCE_LABEL: Record<LeadSource, string> = { local_search: "Local Search", vio: "VIO", customer_data: "Customer Data" };
+const LEAD_SOURCE_ALIASES: Record<string, LeadSource> = {
+  vio: "vio",
+  "local search": "local_search", local: "local_search",
+  "customer data": "customer_data", customer: "customer_data", client: "customer_data", manual: "customer_data",
+};
+/** Normalize a file's source value; "" for blank, null for unrecognized. */
+export function parseLeadSource(raw: string | undefined): LeadSource | "" | null {
+  const n = (raw ?? "").trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  if (!n) return "";
+  return LEAD_SOURCE_ALIASES[n] ?? null;
+}
+export function higherSource(a: LeadSource | null, b: LeadSource | null): LeadSource | null {
+  if (!a) return b;
+  if (!b) return a;
+  return LEAD_SOURCE_RANK[b] > LEAD_SOURCE_RANK[a] ? b : a;
+}
 
 // Data-prep export (OF-1) columns with no platform field: recognized so the
 // mapping step can label them, but never imported.
 export const PREP_ONLY_COLUMNS = new Set([
-  "source", "website_status", "identity_status", "excluded_from_cohort",
+  "website_status", "identity_status", "excluded_from_cohort",
   "source_program_id", "collected_at", "priority_signals",
 ]);
 
@@ -98,6 +120,7 @@ const FIELD_ALIASES: Record<string, string> = {
   status: "status", type: "status", "company type": "status", "lifecycle state": "status",
   "place id": "place_id", "google place id": "place_id",
   latitude: "latitude", lat: "latitude",
+  source: "source", "lead source": "source",
   longitude: "longitude", lng: "longitude", lon: "longitude", long: "longitude",
 };
 
@@ -119,7 +142,8 @@ export type ErrorCode =
   | "invalid_priority"
   | "unknown_owner"
   | "conflicting_program"
-  | "invalid_status";
+  | "invalid_status"
+  | "invalid_source";
 
 export interface RowError {
   row: number; // 1-based row number in the file (incl. header)
@@ -164,6 +188,7 @@ export interface MappedRecord {
     placeId: string | null; latitude: number | null; longitude: number | null;
   };
   lifecycleState: "prospect" | "customer" | null; // null = column absent/blank
+  leadSource: LeadSource | null; // null = column absent/blank (new rows default to customer_data)
 }
 
 export interface ExistingCompany {
@@ -213,6 +238,7 @@ const ISSUE: Record<ErrorCode, string> = {
   unknown_owner: "Unknown owner email",
   conflicting_program: "Conflicting program",
   invalid_status: "Invalid type",
+  invalid_source: "Invalid lead source",
 };
 
 // Company types an import may set. "opp" isn't importable: an opportunity is a
@@ -316,6 +342,9 @@ export function runDryRun(
     const rawStatus = (rec.status ?? "").trim().toLowerCase();
     if (rawStatus && !IMPORT_STATUSES.has(rawStatus)) { fail("invalid_status", `"${rec.status}" must be prospect or customer`); continue; }
 
+    const src = parseLeadSource(rec.source);
+    if (src === null) { fail("invalid_source", `"${rec.source}" must be VIO, Local search or Customer data`); continue; }
+
     const domain = rootDomain(rec.website);
     const streetKey = addrKey(rec.address);
     const nmKey = nameKey(rec.company_name);
@@ -352,6 +381,7 @@ export function runDryRun(
         longitude: toCoord(rec.longitude, 180),
       },
       lifecycleState: rawStatus ? (rawStatus as "prospect" | "customer") : null,
+      leadSource: src || null,
     };
     const m: Meta = { streetKey, nmKey, domain, city: rec.city || null };
 
@@ -360,7 +390,7 @@ export function runDryRun(
     if (idMatch && existingById.has(idMatch)) {
       const dupIdx = records.findIndex((x) => x.matchCompanyId === idMatch);
       record.status = "update"; record.isUpdate = true; record.matchCompanyId = idMatch;
-      if (dupIdx >= 0) { records[dupIdx] = record; meta[dupIdx] = m; } // same id twice: last row wins
+      if (dupIdx >= 0) { record.leadSource = higherSource(records[dupIdx].leadSource, record.leadSource); records[dupIdx] = record; meta[dupIdx] = m; } // same id twice: last row wins
       else { records.push(record); meta.push(m); }
       continue;
     }
@@ -375,6 +405,7 @@ export function runDryRun(
         record.isUpdate = records[dupIdx].isUpdate;
         record.matchCompanyId = records[dupIdx].matchCompanyId;
         record.suggestions = records[dupIdx].suggestions;
+        record.leadSource = higherSource(records[dupIdx].leadSource, record.leadSource);
         records[dupIdx] = record;
         meta[dupIdx] = m;
         continue;
