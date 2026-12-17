@@ -453,8 +453,10 @@ function Created({ created }: { created: Extract<CreateDistributorResult, { ok: 
     `Subdomain ${created.slug}.${ROOT} resolves to this tenant only`,
     "HTTPS covered by the wildcard certificate",
     `Password setup email sent to ${created.managerEmail}`,
-    `${created.repCount} rep${created.repCount === 1 ? "" : "s"} added · each gets a sign-in link with their first daily email`,
+    `${created.repCount} rep${created.repCount === 1 ? "" : "s"} added`,
+    ...created.repInvites.filter((x) => x.sent).map((x) => `Welcome email with a set-password link sent to ${x.email}`),
   ];
+  const unsent = created.repInvites.filter((x) => !x.sent).map((x) => x.email);
   return (
     <div style={{ maxWidth: 620, display: "flex", flexDirection: "column", gap: 20 }}>
       <i className="ph-duotone ph-check-circle" style={{ fontSize: 48, color: "var(--accent-500)" }} />
@@ -467,6 +469,11 @@ function Created({ created }: { created: Extract<CreateDistributorResult, { ok: 
           </li>
         ))}
       </ul>
+      {unsent.length > 0 && (
+        <p style={{ fontSize: 13, color: "var(--color-accent-2-700, #aa0b56)", margin: 0 }}>
+          Couldn&apos;t email {unsent.join(", ")}. Open the account&apos;s Users tab and use &quot;Get set-password link&quot; to send it yourself.
+        </p>
+      )}
       {created.setupLink && (
         <p style={{ fontSize: 13, color: "var(--neutral-700)", padding: "10px 12px", background: "var(--neutral-100)", borderRadius: "var(--radius-md)", wordBreak: "break-all" }}>
           <strong>Dev:</strong> manager password-setup link —{" "}

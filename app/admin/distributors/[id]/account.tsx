@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -89,6 +89,12 @@ export function DistributorAccount({ account }: { account: AccountData }) {
   );
   const [baseline, setBaseline] = useState(snapshot);
   const dirty = snapshot !== baseline;
+  // After a save swaps in the server's rep list (new reps get their ids), take
+  // the resulting draft as the new clean baseline.
+  const [rebase, setRebase] = useState(false);
+  useEffect(() => {
+    if (rebase) { setBaseline(snapshot); setRebase(false); }
+  }, [rebase, snapshot]);
 
   async function onLogo(file: File | null) {
     if (!file) return;
@@ -120,7 +126,20 @@ export function DistributorAccount({ account }: { account: AccountData }) {
       programs: account.catalog.filter((p) => progs[p.id]?.on).map((p) => ({ programId: p.id, regionalRepUserId: progs[p.id].regionalRepUserId || null })),
     });
     setSaving(false);
-    if (res.ok) { setBaseline(snapshot); setNote("Saved · logged to the audit trail."); router.refresh(); }
+    if (res.ok) {
+      // New reps come back with their ids, so their set-password link button
+      // shows without a reload.
+      setReps(res.reps.map((r) => ({ id: r.id, name: r.name ?? "", email: r.email, target: r.dailyTarget ?? 10, status: (r.status === "disabled" ? "disabled" : r.status) as RepRow["status"] })));
+      setRebase(true);
+      const sent = res.invites.filter((x) => x.sent).map((x) => x.email);
+      const unsent = res.invites.filter((x) => !x.sent).map((x) => x.email);
+      setNote([
+        "Saved · logged to the audit trail.",
+        sent.length ? `Welcome email sent to ${sent.join(", ")}.` : "",
+        unsent.length ? `Couldn't email ${unsent.join(", ")}. Use "Get set-password link" and send it yourself.` : "",
+      ].filter(Boolean).join(" "));
+      router.refresh();
+    }
     else setNote(res.error);
   }
 

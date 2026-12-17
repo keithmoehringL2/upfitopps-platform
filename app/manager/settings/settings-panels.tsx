@@ -94,7 +94,13 @@ export function SettingsPanels({ team, settings }: { team: EditRep[]; settings: 
         setReps(freshReps);
         setCfg(res.settings);
         setBaseline(serialize(freshReps, res.settings));
-        setNote("Settings saved · applies to future scheduling and emails.");
+        const sent = res.invites.filter((x) => x.sent).map((x) => x.email);
+        const unsent = res.invites.filter((x) => !x.sent).map((x) => x.email);
+        setNote([
+          "Settings saved · applies to future scheduling and emails.",
+          sent.length ? `Welcome email sent to ${sent.join(", ")}.` : "",
+          unsent.length ? `Couldn't email ${unsent.join(", ")}. Ask L2 for a set-password link.` : "",
+        ].filter(Boolean).join(" "));
         router.refresh();
       }
     });

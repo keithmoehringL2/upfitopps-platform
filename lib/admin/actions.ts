@@ -9,6 +9,7 @@ import type { ImportDecisions } from "@/lib/import/engine";
 import { createPasswordSetupToken } from "@/lib/auth/password-setup";
 import { apexBaseUrl, portalBaseUrl, tenantBaseUrl } from "@/lib/tenancy/resolve";
 import { sendEmail, fromAddress } from "@/lib/email/client";
+import { sendRepInvites, type InviteResult } from "@/lib/auth/rep-invite";
 
 const IS_DEV = process.env.NODE_ENV !== "production";
 
@@ -77,7 +78,7 @@ export interface CreateDistributorPayload {
 }
 
 export type CreateDistributorResult =
-  | { ok: true; id: string; slug: string; name: string; managerEmail: string; repCount: number; setupLink?: string }
+  | { ok: true; id: string; slug: string; name: string; managerEmail: string; repCount: number; setupLink?: string; repInvites: InviteResult[] }
   | { ok: false; error: string };
 
 /** Provision a distributor, then mint + deliver the manager's password-setup link. */
@@ -109,6 +110,9 @@ export async function createDistributorAction(
 <p>This link expires in 24 hours.</p>`,
   });
 
+  // Each rep gets their own welcome email with a set-password link.
+  const repInvites = await sendRepInvites(created.repUsers, { name: payload.name, slug: created.slug });
+
   revalidatePath("/"); // refresh the admin Distributors list
 
   return {
@@ -120,6 +124,7 @@ export async function createDistributorAction(
     repCount: created.repCount,
     // Surface the link in dev (no mail provider) so onboarding is testable.
     setupLink: IS_DEV ? setupLink : undefined,
+    repInvites,
   };
 }
 
@@ -166,17 +171,21 @@ export interface SaveAccountPayload {
 }
 
 /** Save the account draft (branding + users + programs). */
+export type SavedRep = { id: string; name: string | null; email: string; dailyTarget: number | null; status: string };
+
 export async function saveAccountAction(
   id: string,
   payload: SaveAccountPayload,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; reps: SavedRep[]; invites: InviteResult[] } | { ok: false; error: string }> {
   const ctx = await adminCtx();
   if (!ctx) return { ok: false, error: "Not signed in as an admin." };
   try {
-    await data.saveDistributorAccount(ctx, id, payload);
+    const res = await data.saveDistributorAccount(ctx, id, payload);
+    // Newly added reps get a welcome email with their set-password link.
+    const invites = res.distributor ? await sendRepInvites(res.newReps, res.distributor) : [];
     revalidatePath(`/distributors/${id}`);
     revalidatePath("/");
-    return { ok: true };
+    return { ok: true, reps: res.reps, invites };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not save changes." };
   }

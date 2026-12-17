@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { sendRepInvites, type InviteResult } from "@/lib/auth/rep-invite";
 import { getAuthContext } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import type { ManagerSettings } from "@/lib/manager/settings";
@@ -81,7 +82,7 @@ export type SavePayload = {
 };
 
 type SaveResult =
-  | { ok: true; team: Awaited<ReturnType<typeof data.listTeam>>; settings: ManagerSettings }
+  | { ok: true; team: Awaited<ReturnType<typeof data.listTeam>>; settings: ManagerSettings; invites: InviteResult[] }
   | { ok: false; error: string };
 
 export async function saveSettingsAction(payload: SavePayload): Promise<SaveResult> {
@@ -89,9 +90,11 @@ export async function saveSettingsAction(payload: SavePayload): Promise<SaveResu
   if (!ctx) return { ok: false, error: "Managers only." };
   try {
     const res = await data.saveManagerSettings(ctx, payload);
+    // "Add and invite": each new rep gets a welcome email with a set-password link.
+    const invites = res.distributor ? await sendRepInvites(res.newReps, res.distributor) : [];
     revalidatePath("/manager/settings");
     revalidatePath("/manager");
-    return { ok: true, team: res.team, settings: res.settings };
+    return { ok: true, team: res.team, settings: res.settings, invites };
   } catch {
     return { ok: false, error: "Could not save settings." };
   }

@@ -873,7 +873,7 @@ export const data = {
       reps: { name: string; email: string; dailyTarget: number }[];
       programs: { programId: string; regionalRepUserId?: string | null }[];
     },
-  ): Promise<{ id: string; slug: string; managerId: string; managerEmail: string; repCount: number }> {
+  ): Promise<{ id: string; slug: string; managerId: string; managerEmail: string; repCount: number; repUsers: { userId: string; email: string; name: string | null }[] }> {
     requireAdmin(ctx);
     const name = input.name.trim();
     const slug = input.slug.trim().toLowerCase();
@@ -922,8 +922,9 @@ export const data = {
         })
         .returning({ id: user.id });
 
+      let repUsers: { userId: string; email: string; name: string | null }[] = [];
       if (reps.length > 0) {
-        await tx.insert(user).values(
+        const ins = await tx.insert(user).values(
           reps.map((r) => ({
             email: r.email,
             name: r.name || null,
@@ -932,7 +933,8 @@ export const data = {
             dailyTarget: r.dailyTarget,
             status: "active" as const,
           })),
-        );
+        ).returning({ id: user.id, email: user.email, name: user.name });
+        repUsers = ins.map((u) => ({ userId: u.id, email: u.email, name: u.name }));
       }
 
       if (input.programs.length > 0) {
@@ -954,7 +956,7 @@ export const data = {
         after: { name, slug, reps: reps.length, programs: input.programs.length },
       });
 
-      return { id: dist.id, slug, managerId: mgr.id, managerEmail, repCount: reps.length };
+      return { id: dist.id, slug, managerId: mgr.id, managerEmail, repCount: reps.length, repUsers };
     });
   },
 
@@ -1140,6 +1142,7 @@ export const data = {
     if (payload.name !== undefined && !name) throw new ForbiddenError("Enter a distributor name.");
     if (name && name.length > 120) throw new ForbiddenError("Keep the distributor name under 120 characters.");
 
+    const newReps: { userId: string; email: string; name: string | null }[] = [];
     await db.transaction(async (tx) => {
       await tx
         .update(distributor)
@@ -1167,7 +1170,11 @@ export const data = {
             .set({ name: r.name.trim() || null, email, dailyTarget: Math.max(1, r.dailyTarget || 1), status: r.status, updatedAt: new Date() })
             .where(and(eq(user.id, r.id), eq(user.distributorId, id), eq(user.role, "rep")));
         } else if (email && /^\S+@\S+\.\S+$/.test(email)) {
-          await tx.insert(user).values({ email, name: r.name.trim() || null, role: "rep", distributorId: id, dailyTarget: Math.max(1, r.dailyTarget || 1), status: "active" });
+          const [ins] = await tx
+            .insert(user)
+            .values({ email, name: r.name.trim() || null, role: "rep", distributorId: id, dailyTarget: Math.max(1, r.dailyTarget || 1), status: "active" })
+            .returning({ id: user.id });
+          newReps.push({ userId: ins.id, email, name: r.name.trim() || null });
         }
       }
 
@@ -1198,6 +1205,16 @@ export const data = {
         after: { ...(name ? { name } : {}), reps: payload.reps.length, programs: payload.programs.length },
       });
     });
+
+    // New reps get a welcome email (sent by the caller); the full rep list lets
+    // the account page pick up the new ids without a reload.
+    const [d] = await db.select({ name: distributor.name, slug: distributor.slug }).from(distributor).where(eq(distributor.id, id)).limit(1);
+    const reps = await db
+      .select({ id: user.id, name: user.name, email: user.email, dailyTarget: user.dailyTarget, status: user.status })
+      .from(user)
+      .where(and(eq(user.distributorId, id), eq(user.role, "rep")))
+      .orderBy(user.createdAt);
+    return { newReps, reps, distributor: d };
   },
 
   // ───────────────────────── L2 Admin: CSV import ──────────────────────────
@@ -3588,13 +3605,16 @@ export const data = {
         .where(and(eq(user.id, r.id), eq(user.distributorId, distributorId), eq(user.role, "rep")));
     }
 
+    const newReps: { userId: string; email: string; name: string | null }[] = [];
     for (const nr of payload.newReps) {
       const email = nr.email.trim().toLowerCase();
       if (!email.includes("@")) continue;
-      await db
+      const [ins] = await db
         .insert(user)
         .values({ email, role: "rep", distributorId, dailyTarget: nr.dailyTarget, status: "active" })
-        .onConflictDoNothing();
+        .onConflictDoNothing()
+        .returning({ id: user.id });
+      if (ins) newReps.push({ userId: ins.id, email, name: null });
     }
 
     await db
@@ -3602,6 +3622,7 @@ export const data = {
       .set({ settings: mergeSettings(payload.settings), updatedAt: new Date() })
       .where(eq(distributor.id, distributorId));
 
-    return { team: await this.listTeam(ctx), settings: await this.getSettings(ctx) };
+    const [d] = await db.select({ name: distributor.name, slug: distributor.slug }).from(distributor).where(eq(distributor.id, distributorId)).limit(1);
+    return { team: await this.listTeam(ctx), settings: await this.getSettings(ctx), newReps, distributor: d };
   },
 };
