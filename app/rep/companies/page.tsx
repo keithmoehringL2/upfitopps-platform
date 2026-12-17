@@ -4,15 +4,17 @@ import { data } from "@/lib/db/gateway";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { ContactsTable } from "./contacts-table";
 
-// Rep "Companies": the rep's company directory (every company they own), with
-// filters. People are found by opening a company and reading its contacts — this
-// is the company-centric model, so there is no standalone contacts list. Read
-// through the tenant-scoped gateway (rep scope = owned companies).
+// Rep "Companies": every company in the rep's distributor, whoever owns it,
+// filtered to the rep's own by default (Owner: Mine / All / Unassigned / a rep).
+// People are found by opening a company and reading its contacts — this is the
+// company-centric model, so there is no standalone contacts list. Companies the
+// rep doesn't own open read-only.
 export default async function RepCompaniesPage() {
   const ctx = await requireRep();
-  const [companies, distributor] = await Promise.all([
-    data.listCompanies(ctx),
+  const [companies, distributor, reps] = await Promise.all([
+    data.listCompanyDirectoryForRep(ctx),
     data.getDistributorById(ctx.distributorId!),
+    data.listTeamReps(ctx),
   ]);
 
   const rows = companies.map((c) => ({
@@ -24,7 +26,10 @@ export default async function RepCompaniesPage() {
     priorityScore: c.priorityScore,
     lifecycleState: c.lifecycleState,
     suppressed: c.suppressed,
+    ownerUserId: c.ownerUserId,
+    ownerLabel: c.ownerUserId ? c.ownerName?.trim() || c.ownerEmail : null,
   }));
+  const repOptions = reps.map((r) => ({ id: r.id, label: r.name?.trim() || r.email }));
 
   return (
     <div
@@ -61,7 +66,7 @@ export default async function RepCompaniesPage() {
       </header>
 
       <div style={{ padding: "16px 20px 48px" }}>
-        <ContactsTable companies={rows} />
+        <ContactsTable companies={rows} meId={ctx.userId} reps={repOptions} />
       </div>
     </div>
   );

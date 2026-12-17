@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { createContext, useContext, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   addContactAction,
@@ -46,6 +46,13 @@ const H3: React.CSSProperties = {
 };
 
 const blank: ContactFields = { firstName: "", lastName: "", email: "", phone: "", title: "", isDecisionMaker: false };
+
+// Read-only view: a rep viewing a company someone else owns (or nobody owns)
+// sees everything but can't change it. Editing stays with the owner.
+const ReadOnlyContext = createContext(false);
+export function ReadOnly({ value, children }: { value: boolean; children: React.ReactNode }) {
+  return <ReadOnlyContext.Provider value={value}>{children}</ReadOnlyContext.Provider>;
+}
 
 export function CompanyNotes({ companyId, initial }: { companyId: string; initial: string | null }) {
   const router = useRouter();
@@ -203,6 +210,7 @@ export function PriorityPicker({
   size?: number;
 }) {
   const router = useRouter();
+  const readOnly = useContext(ReadOnlyContext);
   const [pending, start] = useTransition();
   const [open, setOpen] = useState(false);
   const current = score == null ? null : parseFloat(score);
@@ -222,6 +230,15 @@ export function PriorityPicker({
       if (res.error) showToast(res.error);
       else { setOpen(false); showToast(v === null ? "Priority cleared." : `Priority set to ${v}.`); router.refresh(); }
     });
+  }
+
+  if (readOnly) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2, flex: "none" }}>
+        <span style={{ fontSize: size, fontWeight: 600, lineHeight: 1 }}>{fmtPriority(score)}</span>
+        <span style={{ fontSize: 10, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--neutral-700)" }}>priority / 5</span>
+      </div>
+    );
   }
 
   return (
@@ -285,6 +302,7 @@ export function PriorityPicker({
 }
 
 export function ContactsSection({ companyId, contacts }: { companyId: string; contacts: ContactRow[] }) {
+  const readOnly = useContext(ReadOnlyContext);
   const [adding, setAdding] = useState(false);
 
   return (
@@ -294,7 +312,7 @@ export function ContactsSection({ companyId, contacts }: { companyId: string; co
           <i className="ph-duotone ph-address-book" style={{ fontSize: 26 }} />
           <span>Contacts</span>
         </h3>
-        {!adding && (
+        {!adding && !readOnly && (
           <button type="button" onClick={() => setAdding(true)} className="btn btn-secondary" style={{ minHeight: 40 }}>
             <i className="ph-duotone ph-user-plus" />
             <span>Add contact</span>
@@ -303,7 +321,7 @@ export function ContactsSection({ companyId, contacts }: { companyId: string; co
       </div>
 
       {contacts.length === 0 && !adding && (
-        <p style={{ fontSize: 13, color: "var(--neutral-700)", margin: 0 }}>No contacts yet. Add the people you work with at this company.</p>
+        <p style={{ fontSize: 13, color: "var(--neutral-700)", margin: 0 }}>{readOnly ? "No contacts yet." : "No contacts yet. Add the people you work with at this company."}</p>
       )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -330,6 +348,7 @@ export function ContactsSection({ companyId, contacts }: { companyId: string; co
 
 function ContactCard({ companyId, contact }: { companyId: string; contact: ContactRow }) {
   const router = useRouter();
+  const readOnly = useContext(ReadOnlyContext);
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
@@ -375,14 +394,14 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
           <span style={{ fontWeight: 600 }}>{fullName}</span>
           {contact.title && <span style={{ fontSize: 14, color: "var(--neutral-700)" }}> · {contact.title}</span>}
         </div>
-        <div style={{ display: "flex", gap: 2, flex: "none", marginRight: -8, marginTop: -2 }}>
+        {!readOnly && <div style={{ display: "flex", gap: 2, flex: "none", marginRight: -8, marginTop: -2 }}>
           <button type="button" disabled={pending} onClick={() => { setConfirmingRemove(false); setEditing(true); }} className="btn btn-ghost" style={iconBtn} aria-label={`Edit ${fullName}`} title="Edit">
             <i className="ph-duotone ph-pencil-simple" />
           </button>
           <button type="button" disabled={pending} onClick={() => setConfirmingRemove(true)} className="btn btn-ghost" style={{ ...iconBtn, color: "var(--color-accent-2-700)" }} aria-label={`Remove ${fullName}`} title="Remove">
             <i className="ph-duotone ph-trash" />
           </button>
-        </div>
+        </div>}
       </div>
 
       {/* Email and phone on one line (wraps on narrow screens) */}
@@ -401,8 +420,10 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
         </div>
       )}
 
-      {/* Decision-maker tag: tap to toggle */}
-      <button
+      {/* Decision-maker tag: tap to toggle (a static tag when read-only) */}
+      {readOnly ? (
+        contact.isDecisionMaker && <span className="tag tag-accent" style={{ alignSelf: "flex-start", fontSize: 11 }}>Decision-maker</span>
+      ) : <button
         type="button"
         disabled={pending}
         onClick={toggleDm}
@@ -421,7 +442,7 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
         }}
       >
         {contact.isDecisionMaker ? "Decision-maker" : "Not decision maker"}
-      </button>
+      </button>}
 
       {/* The trash icon only asks; removal needs a second, deliberate tap. */}
       {confirmingRemove && (
@@ -513,6 +534,7 @@ const STATUS_TAG: Record<string, { label: string; cls: string }> = {
 const blankOpp: OpportunityFields = { name: "", amount: "", status: "open", notes: "" };
 
 export function OpportunitiesSection({ companyId, opportunities, total }: { companyId: string; opportunities: OpportunityRow[]; total: number }) {
+  const readOnly = useContext(ReadOnlyContext);
   const [adding, setAdding] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -523,7 +545,7 @@ export function OpportunitiesSection({ companyId, opportunities, total }: { comp
           <i className="ph-duotone ph-flag-banner" style={{ fontSize: 26 }} />
           <span>Opportunities</span>
         </h3>
-        {!adding && (
+        {!adding && !readOnly && (
           <button type="button" onClick={() => setAdding(true)} className="btn btn-secondary" style={{ minHeight: 40 }}>
             <i className="ph-duotone ph-plus" /><span>Add opportunity</span>
           </button>
@@ -531,7 +553,7 @@ export function OpportunitiesSection({ companyId, opportunities, total }: { comp
       </div>
 
       {total === 0 && !adding && (
-        <p style={{ fontSize: 13, color: "var(--neutral-700)", margin: 0 }}>No opportunities yet. Add one when there&rsquo;s a live deal — it moves this company out of the Prospects queue.</p>
+        <p style={{ fontSize: 13, color: "var(--neutral-700)", margin: 0 }}>{readOnly ? "No opportunities yet." : <>No opportunities yet. Add one when there&rsquo;s a live deal — it moves this company out of the Prospects queue.</>}</p>
       )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -565,6 +587,7 @@ export function OpportunitiesSection({ companyId, opportunities, total }: { comp
 
 function OpportunityCard({ companyId, opp }: { companyId: string; opp: OpportunityRow }) {
   const router = useRouter();
+  const readOnly = useContext(ReadOnlyContext);
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState(false);
   const tag = STATUS_TAG[opp.status] ?? STATUS_TAG.open;
@@ -614,7 +637,7 @@ function OpportunityCard({ companyId, opp }: { companyId: string; opp: Opportuni
         </div>
         {amount && <span style={{ fontSize: 18, fontWeight: 700, flex: "none" }}>{amount}</span>}
       </div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+      {!readOnly && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         {(["open", "won", "lost"] as const).map((s) => (
           <button key={s} type="button" disabled={pending || opp.status === s} onClick={() => setStatus(s)}
             className={`btn ${opp.status === s ? "btn-primary" : "btn-ghost"}`} style={{ minHeight: 36, fontSize: 13 }}>
@@ -628,7 +651,7 @@ function OpportunityCard({ companyId, opp }: { companyId: string; opp: Opportuni
         <button type="button" disabled={pending} onClick={remove} className="btn btn-ghost" style={{ minHeight: 36, color: "var(--color-accent-2-700)" }}>
           <i className="ph-duotone ph-trash" />
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

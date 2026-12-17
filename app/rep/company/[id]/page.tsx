@@ -6,7 +6,7 @@ import { data } from "@/lib/db/gateway";
 import { outcomeMeta, EVENT_ICONS } from "@/lib/rep/outcomes";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { LogOutcomeForm } from "./log-form";
-import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection, PriorityPicker } from "./detail-extras";
+import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection, PriorityPicker, ReadOnly } from "./detail-extras";
 import { pickCompanyDetails } from "@/lib/rep/company-details";
 import { MessageBubbles } from "../../message-bubbles";
 
@@ -18,8 +18,11 @@ export default async function RepCompanyPage({
   const { id } = await params;
   const ctx = await requireRep();
 
-  const company = await data.getCompanyInScope(ctx, id);
+  // Reps can open any company in their distributor; only the owner can change it.
+  const company = await data.getCompanyForView(ctx, id);
   if (!company) notFound();
+  const isMine = company.ownerUserId === ctx.userId;
+  const ownerLabel = isMine ? "You" : company.ownerUserId ? company.ownerName?.trim() || company.ownerEmail || "Another rep" : "Unassigned";
 
   const [interactions, queue, distributor, contacts, opps, messages] = await Promise.all([
     data.listInteractions(ctx, id),
@@ -79,6 +82,7 @@ export default async function RepCompanyPage({
       }}
     >
       <div style={{ padding: "16px 20px calc(96px + env(safe-area-inset-bottom))", display: "flex", flexDirection: "column", gap: 32 }}>
+        <ReadOnly value={!isMine}>
         {/* Header */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Link href="/rep" className="btn btn-ghost" style={{ fontSize: 15, paddingLeft: 0, minHeight: 44 }}>
@@ -126,8 +130,14 @@ export default async function RepCompanyPage({
           )}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 2 }}>
             <span className={`tag ${stateClass}`}>{stateLabel}</span>
-            <span className="tag tag-neutral">Owner: You</span>
+            <span className="tag tag-neutral">Owner: {ownerLabel}</span>
           </div>
+          {!isMine && (
+            <div style={{ fontSize: 13, color: "var(--neutral-800)", padding: "10px 12px", background: "var(--neutral-100)", borderRadius: "var(--radius-md)" }}>
+              <i className="ph-duotone ph-eye" style={{ marginRight: 6 }} />
+              {company.ownerUserId ? `View only. This is ${ownerLabel}'s company.` : "View only. This company isn't assigned to anyone yet."}
+            </div>
+          )}
         </div>
 
         {/* Call actions */}
@@ -137,10 +147,10 @@ export default async function RepCompanyPage({
               <i className="ph-duotone ph-phone" style={{ fontSize: 22 }} />
               <span>Call {company.phone}</span>
             </a>
-          ) : (
+          ) : isMine ? (
             // No phone: the editor's "Add phone number" button takes the call button's place.
             <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} addPhoneProminent />
-          )}
+          ) : null}
           <div style={{ display: "flex", gap: 10 }}>
             <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ flex: 1, minHeight: 44 }}>
               <i className="ph-duotone ph-map-pin" />
@@ -151,11 +161,18 @@ export default async function RepCompanyPage({
               Website
             </a>
           </div>
-          {company.phone && <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} />}
+          {company.phone && isMine && <CompanyDetailsEditor companyId={company.id} details={pickCompanyDetails(company)} />}
         </div>
 
         {/* Notes — rep-editable, at the top of the record */}
-        <CompanyNotes companyId={company.id} initial={company.notes} />
+        {isMine ? (
+          <CompanyNotes companyId={company.id} initial={company.notes} />
+        ) : company.notes ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <h5 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Notes</h5>
+            <p style={{ margin: 0, fontSize: 14, color: "var(--neutral-800)", whiteSpace: "pre-wrap" }}>{company.notes}</p>
+          </div>
+        ) : null}
 
         {/* Attempts / Last / Next */}
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -188,18 +205,19 @@ export default async function RepCompanyPage({
           </div>
         </div>
 
-        {/* Log outcome */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {/* Log outcome (owner only) */}
+        {isMine && <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <h3 style={{ margin: 0, color: "var(--accent-700)", display: "flex", alignItems: "center", gap: 8, fontSize: 25, fontWeight: 600 }}>
             <i className="ph-duotone ph-phone-call" style={{ fontSize: 26 }} />
             <span>Log Outcome</span>
           </h3>
           <LogOutcomeForm companyId={company.id} />
-        </div>
+        </div>}
 
         <ContactsSection companyId={company.id} contacts={contacts} />
 
         <OpportunitiesSection companyId={company.id} opportunities={opps.rows} total={opps.total} />
+        </ReadOnly>
       </div>
     </div>
   );

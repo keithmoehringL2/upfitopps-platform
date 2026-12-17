@@ -1571,6 +1571,46 @@ export const data = {
   },
 
   /**
+   * Rep Companies tab: every company in the rep's distributor, whoever owns it,
+   * with the owner's name so the list can filter by owner. Reps can read any
+   * company here; editing stays owner-only (getCompanyInScope).
+   */
+  async listCompanyDirectoryForRep(ctx: AuthContext) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    return db
+      .select({
+        id: company.id,
+        name: company.name,
+        city: company.city,
+        zip: company.zip,
+        industryPrimary: company.industryPrimary,
+        priorityScore: company.priorityScore,
+        lifecycleState: company.lifecycleState,
+        suppressed: company.suppressed,
+        ownerUserId: company.ownerUserId,
+        ownerName: user.name,
+        ownerEmail: user.email,
+      })
+      .from(company)
+      .leftJoin(user, eq(company.ownerUserId, user.id))
+      .where(eq(company.distributorId, distributorId));
+  },
+
+  /** A company in the caller's distributor for read-only viewing, with its owner. */
+  async getCompanyForView(ctx: AuthContext, companyId: string) {
+    const distributorId = requireDistributorScope(ctx);
+    const db = getDb();
+    const [row] = await db
+      .select({ c: company, ownerName: user.name, ownerEmail: user.email })
+      .from(company)
+      .leftJoin(user, eq(company.ownerUserId, user.id))
+      .where(and(eq(company.id, companyId), eq(company.distributorId, distributorId)))
+      .limit(1);
+    return row ? { ...row.c, ownerName: row.ownerName, ownerEmail: row.ownerEmail } : null;
+  },
+
+  /**
    * Manager Companies tab: per-company facts the Prospects reports filter on,
    * so a report can open the Companies list with the same companies selected.
    * Definitions match getProspectFunnel.
