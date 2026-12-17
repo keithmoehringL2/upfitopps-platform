@@ -152,6 +152,12 @@ a {
 .input:hover { border-color: color-mix(in srgb, var(--color-text) 45%, transparent); }
 .input:focus-visible { border-color: var(--accent-500); outline-offset: 0; }
 textarea.input { min-height: 90px; resize: vertical; }
+/* iOS Safari zooms the page into any field with text under 16px, which
+   leaves the page scrolling sideways. On touch screens, keep fields at 16px
+   (beats the inline 14–15px sizes on individual fields). */
+@media (hover: none) and (pointer: coarse) {
+  input, select, textarea, .input { font-size: 16px !important; }
+}
 /* iOS Safari gives native date/time inputs an intrinsic min width that ignores
    width: 100%, so they spill past narrow screens. Drop the native appearance
    and min width so they size like every other field. */
