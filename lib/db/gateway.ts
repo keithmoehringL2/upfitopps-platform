@@ -1572,8 +1572,8 @@ export const data = {
 
   /**
    * Rep Companies tab: every company in the rep's distributor, whoever owns it,
-   * with the owner's name so the list can filter by owner. Reps can read any
-   * company here; editing stays owner-only (getCompanyInScope).
+   * with the owner's name so the list can filter by owner. Any rep can open and
+   * work any of them.
    */
   async listCompanyDirectoryForRep(ctx: AuthContext) {
     const distributorId = requireDistributorScope(ctx);
@@ -1828,23 +1828,13 @@ export const data = {
     return { due, upcoming };
   },
 
-  /** One company, only if it is inside the caller's scope (rep: owned). */
+  /**
+   * One company, only if it is in the caller's distributor. Any rep may work any
+   * company in their distributor (covering for a teammate, helping out), so
+   * ownership is not checked here; it only decides whose queue a company is in.
+   */
   async getCompanyInScope(ctx: AuthContext, companyId: string) {
-    const distributorId = requireDistributorScope(ctx);
-    const db = getDb();
-    const where =
-      ctx.role === "rep"
-        ? and(
-            eq(company.id, companyId),
-            eq(company.distributorId, distributorId),
-            eq(company.ownerUserId, ctx.userId),
-          )
-        : and(
-            eq(company.id, companyId),
-            eq(company.distributorId, distributorId),
-          );
-    const rows = await db.select().from(company).where(where).limit(1);
-    return rows[0] ?? null;
+    return this.getCompanyInDistributor(ctx, companyId);
   },
 
   /** Recent interactions for a company the caller can see. */
@@ -2119,7 +2109,7 @@ export const data = {
     return rows[0] ?? null;
   },
 
-  /** Save the rep's free-text notes on a company they own. */
+  /** Save the rep's free-text notes on a company in their distributor. */
   async updateCompanyNotes(ctx: AuthContext, companyId: string, notes: string) {
     const target = await this.getCompanyInScope(ctx, companyId);
     if (!target) throw new NotFoundError("Company not found in scope");
@@ -2132,7 +2122,7 @@ export const data = {
 
   /**
    * Edit a company's own details (phone, website, address, industry, fleet) from
-   * the company record. Reps may edit companies they own; managers any company in
+   * the company record. Any rep or manager may edit any company in
    * their distributor. Blank values clear the field. A website change re-derives
    * the root domain (used for de-duplication) and is refused if another company
    * in the distributor already has that domain.
@@ -2182,7 +2172,7 @@ export const data = {
 
   /**
    * Manually set a company's priority score: a whole number 1–5, or null to
-   * clear it. Reps may set it on companies they own; managers on any company in
+   * clear it. Any rep or manager may set it on any company in
    * their distributor. The Prospects queue orders by this within an intake.
    */
   async setCompanyPriority(ctx: AuthContext, companyId: string, score: number | null) {

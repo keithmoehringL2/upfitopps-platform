@@ -9,8 +9,8 @@ import { isOutcome } from "@/lib/rep/outcomes";
 
 /**
  * Who may work a company record (log outcomes, notes, contacts, opportunities).
- * Reps are limited to companies they own by the gateway; managers can work any
- * company in their distributor.
+ * Any rep or manager can work any company in their distributor (reps cover for
+ * and help each other); ownership only decides whose queue a company is in.
  */
 function canWorkCompanies(ctx: { role: string }): boolean {
   return ctx.role === "rep" || ctx.role === "manager";
