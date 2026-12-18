@@ -517,6 +517,47 @@ export const data = {
   },
 
   /**
+   * Every platform user across all accounts, for the admin's All users page:
+   * role, the account they belong to (distributor or manufacturer), status,
+   * whether they've set a password, and when they were last active. Admin-only;
+   * no prospect content.
+   */
+  async listAllUsers(ctx: AuthContext) {
+    requireAdmin(ctx);
+    const db = getDb();
+    const lastActive = db
+      .select({ userId: session.userId, at: sql<Date>`max(${session.lastSeenAt})`.as("at") })
+      .from(session)
+      .groupBy(session.userId)
+      .as("last_active");
+    const rows = await db
+      .select({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+        hasPassword: sql<boolean>`${user.passwordHash} is not null`,
+        createdAt: user.createdAt,
+        distributorId: user.distributorId,
+        distributorName: distributor.name,
+        manufacturerId: user.manufacturerId,
+        manufacturerName: manufacturer.name,
+        lastActiveAt: lastActive.at,
+      })
+      .from(user)
+      .leftJoin(distributor, eq(user.distributorId, distributor.id))
+      .leftJoin(manufacturer, eq(user.manufacturerId, manufacturer.id))
+      .leftJoin(lastActive, eq(lastActive.userId, user.id))
+      .orderBy(user.email);
+    return rows.map((r) => ({
+      ...r,
+      lastActiveAt: r.lastActiveAt ? new Date(r.lastActiveAt).toISOString() : null,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  },
+
+  /**
    * Full manufacturer management data for the admin: each manufacturer with its
    * portal users, its regional users (for assignment pickers), and the
    * distributor program assignments under it. Admin-only.

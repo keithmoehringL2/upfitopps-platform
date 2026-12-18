@@ -4,7 +4,7 @@ import { SignOutButton } from "@/app/hard-nav";
 import { BrandMark } from "@/app/brand-mark";
 
 // Shared L2 Admin chrome: platform-red top bar + nav (Distributors /
-// Manufacturers) + the signed-in admin and sign-out. The admin chrome is always
+// Manufacturers / Users / Data prep) + the signed-in admin and sign-out. The admin chrome is always
 // the platform accent — a distributor's own color only appears in list tiles
 // and branding previews — so no brand ramp is applied here.
 export function AdminShell({
@@ -12,13 +12,14 @@ export function AdminShell({
   userName,
   children,
 }: {
-  active: "distributors" | "manufacturers" | "data-prep";
+  active: "distributors" | "manufacturers" | "users" | "data-prep";
   userName?: string | null;
   children: React.ReactNode;
 }) {
   const tabs = [
     { key: "distributors", label: "Distributors", href: "/" },
     { key: "manufacturers", label: "Manufacturers", href: "/manufacturers" },
+    { key: "users", label: "Users", href: "/users" },
     { key: "data-prep", label: "Data prep", href: "/data-prep" },
   ] as const;
 

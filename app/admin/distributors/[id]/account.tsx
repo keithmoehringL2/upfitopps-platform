@@ -53,11 +53,12 @@ const ACTION_LABEL: Record<string, string> = {
   "import.rolled_back": "CSV import rolled back",
 };
 
-export function DistributorAccount({ account }: { account: AccountData }) {
+export function DistributorAccount({ account, initialTab }: { account: AccountData; initialTab?: string }) {
   const router = useRouter();
   const d = account.distributor;
 
-  const [tab, setTab] = useState<Tab>("overview");
+  // ?tab=users (e.g. from the All users page) opens straight to that tab.
+  const [tab, setTab] = useState<Tab>(TABS.some((t) => t.key === initialTab) ? (initialTab as Tab) : "overview");
   const [status, setStatus] = useState<Status>(d.status);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);

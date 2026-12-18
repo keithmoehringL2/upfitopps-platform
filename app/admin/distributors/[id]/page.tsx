@@ -8,10 +8,13 @@ import { DistributorAccount } from "./account";
 // Imports). Loads everything the account needs and hands it to the client.
 export default async function DistributorAccountPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   const { id } = await params;
+  const { tab } = await searchParams;
   const ctx = await requireAdmin();
   const account = await data.getDistributorAccount(ctx, id).catch(() => null);
   if (!account) notFound();
@@ -19,7 +22,7 @@ export default async function DistributorAccountPage({
 
   return (
     <AdminShell active="distributors" userName={me?.name ?? me?.email}>
-      <DistributorAccount account={account} />
+      <DistributorAccount account={account} initialTab={tab} />
     </AdminShell>
   );
 }
