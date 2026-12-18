@@ -21,6 +21,7 @@
 //   An id that isn't found here falls through to the normal matcher.
 
 import { rootDomain } from "@/lib/util/domain";
+import { PREP_ONLY_COMPANY_COLUMNS } from "@/lib/prep/of-columns";
 import { suggestMatches, nameKey, addrKey, type MatchTarget, type ScoredMatch } from "@/lib/match/suggest";
 
 export interface ImportField {
@@ -89,10 +90,7 @@ export function higherSource(a: LeadSource | null, b: LeadSource | null): LeadSo
 
 // Data-prep export (OF-1) columns with no platform field: recognized so the
 // mapping step can label them, but never imported.
-export const PREP_ONLY_COLUMNS = new Set([
-  "website_status", "identity_status", "excluded_from_cohort",
-  "source_program_id", "collected_at", "priority_signals",
-]);
+export const PREP_ONLY_COLUMNS = new Set<string>(PREP_ONLY_COMPANY_COLUMNS);
 
 export const REQUIRED_FIELDS = IMPORT_FIELDS.filter((f) => f.required).map((f) => f.key);
 

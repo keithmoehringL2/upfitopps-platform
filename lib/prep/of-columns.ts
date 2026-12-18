@@ -10,6 +10,20 @@ export const COMPANY_COLUMNS = [
   "excluded_from_cohort", "source_program_id", "collected_at", "priority_signals",
 ] as const;
 
+// Prep-only columns: the platform import has no field for these (it labels and
+// skips them). The Audit export keeps them; the Client export drops them.
+export const PREP_ONLY_COMPANY_COLUMNS = [
+  "website_status", "identity_status", "excluded_from_cohort",
+  "source_program_id", "collected_at", "priority_signals",
+] as const;
+
+/** Client export: only the columns the platform import takes in. */
+export const CLIENT_COMPANY_COLUMNS = COMPANY_COLUMNS.filter(
+  (c) => !(PREP_ONLY_COMPANY_COLUMNS as readonly string[]).includes(c),
+);
+
+export type ExportVariant = "client" | "audit";
+
 export const CONTACT_COLUMNS = [
   "company_ref", "company_id", "first_name", "last_name", "title", "email", "phone",
   "role_category", "current_status", "is_suggested_decision_maker", "source", "evidence_url",

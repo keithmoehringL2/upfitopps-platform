@@ -25,7 +25,7 @@ import {
   prepSourceRecords,
   prepDecisions,
 } from "@/lib/db/prep-schema";
-import { COMPANY_COLUMNS, CONTACT_COLUMNS, companyToRow, contactToRow, toCsv } from "@/lib/prep/of-columns";
+import { CLIENT_COMPANY_COLUMNS, COMPANY_COLUMNS, CONTACT_COLUMNS, type ExportVariant, companyToRow, contactToRow, toCsv } from "@/lib/prep/of-columns";
 
 async function requireL2(): Promise<boolean> {
   const ctx = await getAuthContext();
@@ -804,7 +804,11 @@ export interface ExportResult {
 
 /** EX-3/EX-4: build companies.csv + contacts.csv from the filtered ready records,
  * write a prep_export_batch + rows, and lock the exported companies. */
-export async function exportRunAction(runId: string, filter: ExportFilter): Promise<ExportResult | { error: string }> {
+export async function exportRunAction(
+  runId: string,
+  filter: ExportFilter,
+  variant: ExportVariant = "audit",
+): Promise<ExportResult | { error: string }> {
   if (!(await requireL2())) return { error: "not_authorized" };
   const prep = getPrepDb();
   const me = await getCurrentUser();
@@ -821,13 +825,15 @@ export async function exportRunAction(runId: string, filter: ExportFilter): Prom
     const ks = await prep.select().from(prepContacts).where(eq(prepContacts.companyId, c.id)).orderBy(asc(prepContacts.lastName));
     for (const k of ks) contactRows.push(contactToRow(k as unknown as Record<string, unknown>, c.id));
   }
-  const companiesCsv = toCsv(COMPANY_COLUMNS, companyRows);
+  // Client = import-ready columns only (to share for review); Audit = everything.
+  // The stored export rows always keep the full row either way.
+  const companiesCsv = toCsv(variant === "client" ? CLIENT_COMPANY_COLUMNS : COMPANY_COLUMNS, companyRows);
   const contactsCsv = toCsv(CONTACT_COLUMNS, contactRows);
 
   const [batch] = await prep.insert(prepExportBatches).values({
     runId, distributorId: run.d, filter: filter as Record<string, unknown>,
     recordCount: comps.length, exportedBy: me?.id ?? null,
-    files: { companies_count: comps.length, contacts_count: contactRows.length },
+    files: { companies_count: comps.length, contacts_count: contactRows.length, variant },
   }).returning({ id: prepExportBatches.id });
   if (comps.length) {
     await prep.insert(prepExportRows).values(

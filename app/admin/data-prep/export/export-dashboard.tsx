@@ -11,6 +11,7 @@ import {
   type RunDashboard,
   type RunPageRow,
 } from "@/lib/prep/panel-actions";
+import { PREP_ONLY_COMPANY_COLUMNS, type ExportVariant } from "@/lib/prep/of-columns";
 
 import { fmtRunTime as fmt, runStatusTag, RunsTable } from "../runs-table";
 
@@ -83,6 +84,7 @@ function RunPanel({ run, distributorName, onClose, onExported }: {
   const [dash, setDash] = useState<RunDashboard | null>(null);
   const [minPriority, setMinPriority] = useState<number>(0);
   const [scope, setScope] = useState<"confirmed" | "review">("confirmed");
+  const [variant, setVariant] = useState<ExportVariant>("client");
   const [preview, setPreview] = useState<{ companies: number; contacts: number } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -115,11 +117,11 @@ function RunPanel({ run, distributorName, onClose, onExported }: {
   }
   function doExport() {
     start(async () => {
-      const r = await exportRunAction(run.id, filter);
+      const r = await exportRunAction(run.id, filter, variant);
       if ("error" in r) { setMsg(r.error); return; }
       download("companies.csv", r.companiesCsv);
       download("contacts.csv", r.contactsCsv);
-      setMsg(`Exported ${r.companies} companies + ${r.contacts} contacts (downloaded). Records locked.`);
+      setMsg(`Exported ${r.companies} companies + ${r.contacts} contacts (${variant === "client" ? "client" : "audit"} columns, downloaded). Records locked.`);
       loadDash();
       onExported();
     });
@@ -205,6 +207,35 @@ function RunPanel({ run, distributorName, onClose, onExported }: {
                   ? "Confident records with no open review — the quick batch to import."
                   : "Records with an open review item (held or flagged) — isolate and process these separately."}
               </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+                <span>Columns</span>
+                <div role="radiogroup" aria-label="Export columns" style={{ display: "inline-flex", alignSelf: "flex-start", border: "1px solid var(--neutral-300)", borderRadius: 8, overflow: "hidden" }}>
+                  {([["client", "Client export"], ["audit", "Audit export"]] as const).map(([k, label]) => {
+                    const active = variant === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setVariant(k)}
+                        style={{
+                          padding: "6px 14px", border: "none", cursor: "pointer", fontSize: 13,
+                          background: active ? "var(--neutral-800)" : "#fff",
+                          color: active ? "#fff" : "var(--neutral-800)", fontWeight: active ? 600 : 500,
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>
+                  {variant === "client"
+                    ? "Only the columns the platform import takes in. Use this to share with a client or to import."
+                    : `Every column, including prep-only data (${PREP_ONLY_COMPANY_COLUMNS.join(", ")}).`}
+                </span>
+              </div>
               <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
                   Min priority
@@ -214,7 +245,7 @@ function RunPanel({ run, distributorName, onClose, onExported }: {
                 </label>
                 <button className="btn" onClick={doPreview} disabled={pending}>Preview</button>
                 <button className="btn btn-primary" onClick={doExport} disabled={pending}>Export + download</button>
-                <button className="btn" onClick={doAudit} disabled={pending}>Audit CSV (AU-1)</button>
+                <button className="btn" onClick={doAudit} disabled={pending}title="Every company in the run, exported or not, with pipeline state and hold reason">Whole-run audit CSV (AU-1)</button>
               </div>
               {preview && (
                 <div style={{ fontSize: 13, color: "var(--neutral-800)" }}>
