@@ -38,15 +38,33 @@ function fmtDate(iso: string | null): string {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function account(u: UserRow): { name: string; href: string | null; kind: string } {
-  if (u.distributorId) return { name: u.distributorName ?? "Distributor", href: `/distributors/${u.distributorId}?tab=users`, kind: "Distributor" };
-  if (u.manufacturerId) return { name: u.manufacturerName ?? "Manufacturer", href: `/manufacturers/${u.manufacturerId}`, kind: "Manufacturer" };
-  return { name: "L2 Digital", href: null, kind: "L2" };
+function account(u: UserRow): { key: string; name: string; href: string | null; kind: string } {
+  if (u.distributorId) return { key: `d:${u.distributorId}`, name: u.distributorName ?? "Distributor", href: `/distributors/${u.distributorId}?tab=users`, kind: "Distributor" };
+  if (u.manufacturerId) return { key: `m:${u.manufacturerId}`, name: u.manufacturerName ?? "Manufacturer", href: `/manufacturers/${u.manufacturerId}`, kind: "Manufacturer" };
+  return { key: "l2", name: "L2 Digital", href: null, kind: "L2" };
 }
 
 export function UsersList({ rows }: { rows: UserRow[] }) {
   const [q, setQ] = useState("");
   const [role, setRole] = useState<string>("");
+  const [acct, setAcct] = useState<string>("");
+
+  // Account options, grouped by kind, each with its user count.
+  const accounts = useMemo(() => {
+    const m = new Map<string, { key: string; name: string; kind: string; n: number }>();
+    for (const u of rows) {
+      const a = account(u);
+      const e = m.get(a.key) ?? { key: a.key, name: a.name, kind: a.kind, n: 0 };
+      e.n++;
+      m.set(a.key, e);
+    }
+    const list = [...m.values()].sort((x, y) => x.name.localeCompare(y.name));
+    return {
+      l2: list.filter((a) => a.kind === "L2"),
+      distributors: list.filter((a) => a.kind === "Distributor"),
+      manufacturers: list.filter((a) => a.kind === "Manufacturer"),
+    };
+  }, [rows]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -58,11 +76,12 @@ export function UsersList({ rows }: { rows: UserRow[] }) {
     const needle = q.trim().toLowerCase();
     return rows.filter((u) => {
       if (role && u.role !== role) return false;
+      const a = account(u);
+      if (acct && a.key !== acct) return false;
       if (!needle) return true;
-      const a = account(u).name;
-      return [u.name ?? "", u.email, a].some((v) => v.toLowerCase().includes(needle));
+      return [u.name ?? "", u.email, a.name].some((v) => v.toLowerCase().includes(needle));
     });
-  }, [q, role, rows]);
+  }, [q, role, acct, rows]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
@@ -88,6 +107,26 @@ export function UsersList({ rows }: { rows: UserRow[] }) {
             <option key={r} value={r}>{ROLE_LABEL[r]} ({counts[r]})</option>
           ))}
         </select>
+        <select className="input" value={acct} onChange={(e) => setAcct(e.target.value)} aria-label="Filter by account" style={{ minHeight: 44, width: 260 }}>
+          <option value="">All accounts</option>
+          {accounts.l2.map((a) => <option key={a.key} value={a.key}>{a.name} ({a.n})</option>)}
+          {accounts.distributors.length > 0 && (
+            <optgroup label="Distributors">
+              {accounts.distributors.map((a) => <option key={a.key} value={a.key}>{a.name} ({a.n})</option>)}
+            </optgroup>
+          )}
+          {accounts.manufacturers.length > 0 && (
+            <optgroup label="Manufacturers">
+              {accounts.manufacturers.map((a) => <option key={a.key} value={a.key}>{a.name} ({a.n})</option>)}
+            </optgroup>
+          )}
+        </select>
+        {(q || role || acct) && (
+          <>
+            <span style={{ fontSize: 13, color: "var(--neutral-700)" }}>{filtered.length} of {rows.length}</span>
+            <button type="button" className="btn btn-ghost" style={{ minHeight: 36, fontSize: 13 }} onClick={() => { setQ(""); setRole(""); setAcct(""); }}>Clear</button>
+          </>
+        )}
       </div>
 
       <div style={{ overflowX: "auto" }}>
