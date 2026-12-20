@@ -2347,7 +2347,7 @@ export const data = {
     const companies = await db
       .select({
         id: company.id, name: company.name, rootDomain: company.rootDomain, city: company.city,
-        phone: company.phone, zip: company.zip, address: company.address,
+        phone: company.phone, zip: company.zip, address: company.address, lifecycleState: company.lifecycleState,
         ownerUserId: company.ownerUserId, ownerName: user.name, ownerEmail: user.email,
       })
       .from(company)
@@ -2359,15 +2359,15 @@ export const data = {
 
     const domain = rootDomain(input.website ?? null);
     const hit = domain ? companies.find((c) => c.rootDomain === domain) : undefined;
-    const matches: { id: string; name: string; city: string | null; reasons: string[]; exactDomain: boolean; owner: { id: string; name: string } | null }[] = [];
-    if (hit) matches.push({ id: hit.id, name: hit.name, city: hit.city, reasons: ["Same website"], exactDomain: true, owner: owner(hit) });
+    const matches: { id: string; name: string; city: string | null; lifecycleState: string; reasons: string[]; exactDomain: boolean; owner: { id: string; name: string } | null }[] = [];
+    if (hit) matches.push({ id: hit.id, name: hit.name, city: hit.city, lifecycleState: hit.lifecycleState, reasons: ["Same website"], exactDomain: true, owner: owner(hit) });
 
     if (input.name.trim()) {
       const targets: MatchTarget[] = companies.map((c) => ({ id: c.id, name: c.name, phone: c.phone, zip: c.zip, address: c.address }));
       for (const m of suggestMatches({ name: input.name.trim(), phone: input.phone || null, zip: input.zip || null, address: input.address || null }, targets)) {
         if (m.id === hit?.id) continue;
         const c = companies.find((x) => x.id === m.id)!;
-        matches.push({ id: c.id, name: c.name, city: c.city, reasons: m.reasons, exactDomain: false, owner: owner(c) });
+        matches.push({ id: c.id, name: c.name, city: c.city, lifecycleState: c.lifecycleState, reasons: m.reasons, exactDomain: false, owner: owner(c) });
       }
     }
     return { domain, matches };
@@ -2422,6 +2422,121 @@ export const data = {
       targetType: "company", targetId: row.id, after: { name, ownerUserId },
     });
     return { id: row.id };
+  },
+
+  /**
+   * Save a scanned business card: create the company (owned by the scanning rep,
+   * as the customer / prospect they chose) and its contact in one transaction,
+   * or add the contact to `existingCompanyId`. On an existing company only blank
+   * fields are filled from the card and its lifecycle state is left alone; a
+   * contact with the same email there is updated instead of duplicated.
+   */
+  async createFromBusinessCard(
+    ctx: AuthContext,
+    input: {
+      company: { name: string; website?: string; phone?: string; email?: string; address?: string; city?: string; state?: string; zip?: string };
+      contact: { firstName: string; lastName?: string; title?: string; phone?: string; email?: string };
+      lifecycleState?: "customer" | "prospect";
+      existingCompanyId?: string;
+      metNote?: string;
+    },
+  ): Promise<{ companyId: string; contactId: string; createdCompany: boolean; updatedContact: boolean }> {
+    const distributorId = await this.requireTeamRep(ctx, ctx.userId);
+    const t = (v?: string) => v?.trim() || null;
+    const c = input.company;
+    const p = input.contact;
+    const firstName = p.firstName.trim();
+    if (!firstName) throw new ForbiddenError("A first name is required");
+    const contactValues = {
+      firstName, lastName: t(p.lastName), title: t(p.title), phone: t(p.phone), email: t(p.email),
+    };
+    const db = getDb();
+
+    let existing: typeof company.$inferSelect | null = null;
+    if (input.existingCompanyId) {
+      existing = await this.getCompanyInDistributor(ctx, input.existingCompanyId);
+      if (!existing) throw new NotFoundError("Company not found");
+    } else {
+      if (!c.name.trim()) throw new ForbiddenError("A company name is required");
+      if (input.lifecycleState !== "customer" && input.lifecycleState !== "prospect") {
+        throw new ForbiddenError("Choose Customer or Prospect.");
+      }
+    }
+    const rd = rootDomain(c.website ?? null);
+    if (!existing && rd) {
+      const [dup] = await db.select({ id: company.id }).from(company).where(and(eq(company.distributorId, distributorId), eq(company.rootDomain, rd))).limit(1);
+      if (dup) throw new ForbiddenError("A company with this website already exists.");
+    }
+
+    return db.transaction(async (tx) => {
+      const txDb = tx as unknown as ReturnType<typeof getDb>;
+      let companyId: string;
+      if (existing) {
+        companyId = existing.id;
+        // Fill only what the record is missing; never overwrite existing data.
+        const fill: Partial<typeof company.$inferInsert> = {};
+        const take = <K extends "website" | "phone" | "email" | "address" | "city" | "state" | "zip">(k: K) => {
+          if (!existing![k] && t(c[k])) fill[k] = t(c[k]);
+        };
+        (["website", "phone", "email", "address", "city", "state", "zip"] as const).forEach(take);
+        if (fill.website && !existing.rootDomain) fill.rootDomain = rd;
+        if (Object.keys(fill).length) {
+          await tx.update(company).set({ ...fill, updatedAt: new Date() }).where(eq(company.id, companyId));
+        }
+      } else {
+        const [row] = await tx
+          .insert(company)
+          .values({
+            distributorId, name: c.name.trim(), rootDomain: rd, ownerUserId: ctx.userId,
+            website: t(c.website), phone: t(c.phone), email: t(c.email), address: t(c.address),
+            city: t(c.city), state: t(c.state), zip: t(c.zip),
+            lifecycleState: input.lifecycleState!,
+            leadSource: "customer_data", // entered by the distributor's own rep
+          })
+          .returning({ id: company.id });
+        companyId = row.id;
+        await writeAudit(txDb, {
+          distributorId, actorUserId: ctx.userId, action: "company.created_from_card",
+          targetType: "company", targetId: companyId,
+          after: { name: c.name.trim(), lifecycleState: input.lifecycleState, ownerUserId: ctx.userId },
+        });
+      }
+
+      // Same email on this company → update that contact rather than duplicate it.
+      let match: { id: string } | undefined;
+      if (contactValues.email) {
+        [match] = await tx
+          .select({ id: contact.id })
+          .from(contact)
+          .where(and(eq(contact.companyId, companyId), sql`lower(${contact.email}) = ${contactValues.email.toLowerCase()}`))
+          .limit(1);
+      }
+      let contactId: string;
+      if (match) {
+        const set: Partial<typeof contact.$inferInsert> = { firstName, updatedAt: new Date() };
+        if (contactValues.lastName) set.lastName = contactValues.lastName;
+        if (contactValues.title) set.title = contactValues.title;
+        if (contactValues.phone) set.phone = contactValues.phone;
+        await tx.update(contact).set(set).where(eq(contact.id, match.id));
+        contactId = match.id;
+      } else {
+        const [row] = await tx
+          .insert(contact)
+          .values({
+            distributorId, companyId, ...contactValues,
+            notes: t(input.metNote), createdByUserId: ctx.userId,
+          })
+          .returning({ id: contact.id });
+        contactId = row.id;
+      }
+      await writeAudit(txDb, {
+        distributorId, actorUserId: ctx.userId,
+        action: match ? "contact.updated_from_card" : "contact.created_from_card",
+        targetType: "contact", targetId: contactId,
+        after: { companyId, ...contactValues },
+      });
+      return { companyId, contactId, createdCompany: !existing, updatedContact: !!match };
+    });
   },
 
   /** A rep (re)assigns an existing company in their distributor to `ownerUserId`. */

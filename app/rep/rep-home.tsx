@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { brandRampVars } from "@/lib/brand/ramp";
 import { repLogout } from "@/lib/rep/actions";
@@ -12,11 +12,12 @@ import { OpportunitiesList, type OpenOpportunityRow } from "./opportunities-list
 import { ZipSearch } from "./zip-search";
 import { LeadersPanel, type Board } from "./leaders-panel";
 import { CategoryPanel, type PanelCounter } from "./category-panel";
+import { ScanCard, CardCameraInput } from "./scan-card";
 import { MessageBubbles, type ActiveMessage } from "./message-bubbles";
 import { BrandMark } from "@/app/brand-mark";
 
-export type PanelKey = "followups" | "prospects" | "opportunities" | "customers" | "zip" | "leaders";
-const CARD_PANELS: PanelKey[] = ["followups", "prospects", "opportunities", "customers", "zip", "leaders"];
+export type PanelKey = "followups" | "prospects" | "opportunities" | "customers" | "zip" | "leaders" | "scan";
+const CARD_PANELS: PanelKey[] = ["followups", "prospects", "opportunities", "customers", "zip", "leaders", "scan"];
 
 function panelFromUrl(): PanelKey | null {
   if (typeof window === "undefined") return null;
@@ -56,6 +57,10 @@ export function RepHome(props: Props) {
   } = props;
 
   const [panel, setPanel] = useState<PanelKey | null>(initialPanel);
+  // Business card scanner: the Scan button opens the camera straight away and
+  // the photo is handed to the Scan panel.
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const [cardFile, setCardFile] = useState<File | null>(null);
 
   // Done-today, computed from the day-start snapshot ∩ worked-today (both live
   // in the browser), so worked follow-ups/customers keep counting toward "done".
@@ -90,6 +95,7 @@ export function RepHome(props: Props) {
   };
   const close = () => {
     setPanel(null);
+    setCardFile(null);
     window.history.pushState(null, "", "/rep");
   };
 
@@ -199,6 +205,7 @@ export function RepHome(props: Props) {
           boxShadow: "var(--shadow-lg)",
         }}
       >
+        <NavButton icon="ph-identification-card" label="Scan" onClick={() => cameraRef.current?.click()} />
         <NavButton icon="ph-map-pin" label="ZIP" onClick={() => open("zip")} />
         <NavLink icon="ph-buildings" label="Companies" href="/rep/companies" />
         {leaderboardEnabled && <NavButton icon="ph-trophy" label="Leaders" onClick={() => open("leaders")} />}
@@ -278,6 +285,13 @@ export function RepHome(props: Props) {
         </CategoryPanel>
       )}
 
+      <CardCameraInput inputRef={cameraRef} onFile={(f) => { setCardFile(f); open("scan"); }} />
+      {panel === "scan" && (
+        <CategoryPanel icon="ph-identification-card" title="Scan a card" description="Add a company and contact from a business card." onClose={close}>
+          <ScanCard key={cardFile ? `${cardFile.name}-${cardFile.lastModified}` : "none"} initialFile={cardFile} />
+        </CategoryPanel>
+      )}
+
       {panel === "zip" && (
         <CategoryPanel icon="ph-map-pin" title="Find by ZIP" description="Look up companies in any ZIP code." onClose={close}>
           <ZipSearch apiKey={zipApiKey} />
@@ -342,7 +356,7 @@ function Card({
 }
 
 const NAV_ITEM: React.CSSProperties = {
-  width: 86,
+  width: 78,
   height: 56,
   display: "flex",
   flexDirection: "column",

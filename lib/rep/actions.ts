@@ -6,6 +6,7 @@ import { deleteSession } from "@/lib/auth/session";
 import { getAuthContext } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import { isOutcome } from "@/lib/rep/outcomes";
+import { readBusinessCard, type CardScan } from "@/lib/rep/card-scan";
 
 /**
  * Who may work a company record (log outcomes, notes, contacts, opportunities).
@@ -279,6 +280,51 @@ export async function assignCompanyAction(companyId: string, ownerUserId: string
     return { ok: true };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Could not assign the company." };
+  }
+}
+
+// ── Business card scanner (reps only) ────────────────────────────────────────
+
+export type { CardScan };
+
+const CARD_MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+type CardMediaType = (typeof CARD_MEDIA_TYPES)[number];
+
+/** Read a business card photo (base64, already downscaled on the phone). */
+export async function scanBusinessCardAction(
+  imageBase64: string,
+  mediaType: string,
+): Promise<{ ok: true; scan: CardScan } | { ok: false; error: string }> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { ok: false, error: "You are not signed in as a rep." };
+  if (!(CARD_MEDIA_TYPES as readonly string[]).includes(mediaType)) return { ok: false, error: "Use a JPEG or PNG photo." };
+  // ~5 MB of image after base64 is the API's per-image cap; the phone sends far less.
+  if (!imageBase64 || imageBase64.length > 6_500_000) return { ok: false, error: "That photo is too large. Try again." };
+  return readBusinessCard(imageBase64, mediaType as CardMediaType);
+}
+
+export type CardSaveInput = Parameters<typeof data.createFromBusinessCard>[1];
+
+/** Save a reviewed card as a new company + contact, or a contact on an existing company. */
+export async function saveBusinessCardAction(
+  input: CardSaveInput,
+): Promise<RepResult & { companyId?: string; createdCompany?: boolean; updatedContact?: boolean }> {
+  const ctx = await getAuthContext();
+  if (!ctx || ctx.role !== "rep") return { error: "You are not signed in as a rep." };
+  if (!input.contact.firstName.trim()) return { error: "Enter the contact's first name." };
+  if (!input.existingCompanyId) {
+    if (!input.company.name.trim()) return { error: "Enter a company name." };
+    if (input.lifecycleState !== "customer" && input.lifecycleState !== "prospect") return { error: "Tap Customer or Prospect." };
+  }
+  try {
+    const r = await data.createFromBusinessCard(ctx, input);
+    revalidatePath("/rep", "layout");
+    revalidatePath("/rep/companies");
+    revalidatePath(`/rep/company/${r.companyId}`);
+    revalidatePath("/manager");
+    return { ok: true, companyId: r.companyId, createdCompany: r.createdCompany, updatedContact: r.updatedContact };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not save the card." };
   }
 }
 

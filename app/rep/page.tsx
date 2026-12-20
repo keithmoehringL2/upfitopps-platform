@@ -2,7 +2,7 @@ import { requireRep, getCurrentUser } from "@/lib/auth/dal";
 import { data } from "@/lib/db/gateway";
 import { RepHome, type PanelKey } from "./rep-home";
 
-const PANELS = ["followups", "prospects", "opportunities", "customers", "zip", "leaders"];
+const PANELS = ["followups", "prospects", "opportunities", "customers", "zip", "leaders", "scan"];
 
 // Rep home — three category cards (Follow Ups / Prospects / Customers) over a
 // floating bottom nav, each card opening a full-screen panel. The daily email
