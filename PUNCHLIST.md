@@ -65,8 +65,9 @@ portal** or **rep portal**.
   with no login. Logging in is *optional* for reps, not required.
 - Managers can **create rep login credentials and send login details** by email
   (invite/set-password flow, like manager onboarding).
-- **Forgot password** flow (emailed reset link, expiring single-use token) for
-  all roles.
+- ~~**Forgot password** flow (emailed reset link, expiring single-use token) for
+  all roles.~~ _(Built 2026-12-22. Max 3 links per account per 15 minutes; per-IP
+  limits and CAPTCHA are still open below.)_
 - **CAPTCHA-style check + rate limiting / lockout on every sign-in entry point**
   (login, forgot password, set password) so we never take thousands of attempts.
   Supersedes the "login rate-limiting" bullet in **B-3**.

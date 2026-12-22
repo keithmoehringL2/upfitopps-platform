@@ -1,12 +1,14 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { user as userTable } from "@/lib/db/schema";
-import { hashPassword, verifyPassword } from "./password";
+import { verifyPassword } from "./password";
 import { createSession, deleteSession } from "./session";
-import { consumePasswordSetupToken } from "./password-setup";
+import { isResetArea, sendPasswordReset } from "./password-reset";
+import { setPasswordWithToken } from "./password-setup";
 
 // Distributor password login: managers and sales reps both sign in here, on
 // the apex or on their distributor's subdomain. (Reps can also still arrive
@@ -126,12 +128,34 @@ export async function portalLogout(): Promise<void> {
   await deleteSession(); // the button then loads portal.<root>/login
 }
 
-// Manager first-time password setup (and reset): consume the emailed token, set
-// the password, sign them in. Served on the apex, where managers sign in.
-export async function setPassword(
-  _prev: { error?: string } | undefined,
+// "Forgot password" on any of the three sign-in pages. The lookup and email run
+// after the response, so neither the answer nor its timing reveals whether the
+// account exists.
+export async function requestPasswordReset(
+  _prev: { error?: string; sent?: true } | undefined,
   formData: FormData,
-): Promise<{ error?: string } | undefined> {
+): Promise<{ error?: string; sent?: true } | undefined> {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const area = String(formData.get("area") ?? "");
+  if (!email || !isResetArea(area)) return { error: "Enter your email." };
+
+  after(async () => {
+    try {
+      await sendPasswordReset(email, area);
+    } catch (e) {
+      console.error("[password-reset] failed", e);
+    }
+  });
+  return { sent: true };
+}
+
+// First-time password setup and resets: use the emailed token, set the
+// password, sign them in. The page is served on the user's own host (apex for
+// managers, the distributor subdomain for reps, portal/admin for the rest).
+export async function setPassword(
+  _prev: { error?: string; badLink?: true; ok?: true } | undefined,
+  formData: FormData,
+): Promise<{ error?: string; badLink?: true; ok?: true } | undefined> {
   const token = String(formData.get("token") ?? "");
   const password = String(formData.get("password") ?? "");
   const confirm = String(formData.get("confirm") ?? "");
@@ -143,20 +167,13 @@ export async function setPassword(
     return { error: "The passwords don't match." };
   }
 
-  const userId = await consumePasswordSetupToken(token);
-  if (!userId) {
-    return { error: "This link has expired or already been used. Ask your admin for a new one." };
+  const u = await setPasswordWithToken(token, password);
+  if (!u) {
+    return { error: "This link has expired or already been used.", badLink: true };
   }
 
-  const [u] = await getDb()
-    .update(userTable)
-    .set({ passwordHash: await hashPassword(password), updatedAt: new Date() })
-    .where(eq(userTable.id, userId))
-    .returning({ role: userTable.role });
-
-  await createSession(userId);
-  // The set-password page is served on the user's own host (apex for managers,
-  // the distributor subdomain for reps, portal.<root> for manufacturers), so
-  // these land in the right app.
-  redirect(u?.role === "manager" ? "/manager" : u?.role === "rep" ? "/rep" : "/");
+  await createSession(u.id);
+  if (u.role === "manager") redirect("/manager");
+  if (u.role === "rep") redirect("/rep");
+  return { ok: true }; // admin/portal: the form does a full load of "/" (see above)
 }

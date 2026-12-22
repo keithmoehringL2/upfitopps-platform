@@ -1,5 +1,6 @@
 import { PortalLoginForm } from "./login-form";
 import { BrandMark } from "@/app/brand-mark";
+import { ForgotPasswordLink } from "@/app/forgot-password/forgot-password-form";
 
 // Manufacturer portal sign-in. Served on the reserved `portal` subdomain (proxy
 // rewrites portal.<root>/login → /portal/login).
@@ -23,6 +24,7 @@ export default function PortalLoginPage() {
         </p>
 
         <PortalLoginForm />
+        <ForgotPasswordLink />
       </div>
     </main>
   );

@@ -18,7 +18,7 @@ export interface InviteResult {
   link: string;
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
@@ -41,7 +41,7 @@ export async function sendRepInvites(
 <p>You've been added as a sales rep for ${dist} on UpfitOutreach, where you'll get your daily prospect list and log your calls.</p>
 <p>Confirm your account and set your password to sign in:</p>
 <p><a href="${link}">Set your password</a></p>
-<p>This link expires in 24 hours. If it runs out, ask your manager for a new one.</p>`,
+<p>This link expires in 24 hours. If it runs out, choose "Forgot password?" on the sign-in page to get a new one.</p>`,
     });
     out.push({ email: r.email, sent: res.ok && !res.skipped, link });
   }

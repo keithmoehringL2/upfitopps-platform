@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
+import { useHardNavWhen } from "@/app/hard-nav";
 import { setPassword } from "@/lib/auth/actions";
 
 const inputStyle: React.CSSProperties = {
@@ -17,6 +19,7 @@ const inputStyle: React.CSSProperties = {
 
 export function SetPasswordForm({ token }: { token: string }) {
   const [state, action, pending] = useActionState(setPassword, undefined);
+  useHardNavWhen(state?.ok, "/"); // admin and portal only; managers and reps are redirected
 
   return (
     <form action={action} style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 24 }}>
@@ -30,8 +33,16 @@ export function SetPasswordForm({ token }: { token: string }) {
         <input type="password" name="confirm" autoComplete="new-password" minLength={8} style={inputStyle} />
       </label>
 
-      {state?.error && (
-        <p style={{ color: "var(--accent-700)", fontSize: 14, margin: 0 }}>{state.error}</p>
+      {(state?.error || !token) && (
+        <p style={{ color: "var(--accent-700)", fontSize: 14, margin: 0 }}>
+          {state?.error ?? "This link is missing its code."}
+          {(state?.badLink || !token) && (
+            <>
+              {" "}
+              <Link href="/forgot-password" style={{ color: "inherit" }}>Get a new link</Link>
+            </>
+          )}
+        </p>
       )}
 
       <button

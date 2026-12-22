@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LoginForm } from "./login-form";
 import { BrandMark } from "@/app/brand-mark";
+import { ForgotPasswordLink } from "@/app/forgot-password/forgot-password-form";
 
 // Distributor sign-in for managers and sales reps (apex or a distributor
 // subdomain). Manufacturers and L2 admins use their own portals.
@@ -47,6 +48,7 @@ export default async function LoginPage({
         )}
 
         <LoginForm />
+        <ForgotPasswordLink />
       </div>
     </main>
   );

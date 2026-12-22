@@ -58,6 +58,14 @@ export function portalBaseUrl(): string {
   return `http://portal.localhost:${port}`;
 }
 
+/** Absolute base URL for the L2 admin app (reserved `admin` subdomain). */
+export function adminBaseUrl(): string {
+  const root = process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? "upfitoutreach.com";
+  if (process.env.NODE_ENV === "production") return `https://admin.${root}`;
+  const port = process.env.PORT ?? "3000";
+  return `http://admin.localhost:${port}`;
+}
+
 export function resolveHost(rawHost: string): ResolvedHost {
   const host = (rawHost || "").split(":")[0].toLowerCase().trim();
 

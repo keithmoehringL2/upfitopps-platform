@@ -1,5 +1,6 @@
 import { AdminLoginForm } from "./login-form";
 import { BrandMark } from "@/app/brand-mark";
+import { ForgotPasswordLink } from "@/app/forgot-password/forgot-password-form";
 
 // L2 Admin sign-in. Served on the reserved `admin` subdomain (proxy rewrites
 // admin.<root>/login → /admin/login). The platform-red accent is the default,
@@ -27,6 +28,7 @@ export default function AdminLoginPage() {
         </p>
 
         <AdminLoginForm />
+        <ForgotPasswordLink />
       </div>
     </main>
   );
