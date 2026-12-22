@@ -163,7 +163,7 @@ const WEBSITE_TITLES: Record<string, string> = {
   site_rejected: "The website is under a different name",
   site_unreachable: "The website didn't load — check it or find the right one",
   social_only: "Only a social media page, no website of its own",
-  no_website: "No website, and only the name and area match its Google listing",
+  no_website: "No website on its Google listing — check whether it has one",
 };
 const SUPPORT_LABELS: Record<string, string> = { phone: "phone", street: "street address", zip: "ZIP", city: "city" };
 const REASON_CODES = ["confirmed_match", "not_a_match", "keep_separate", "corrected", "excluded", "verified"];

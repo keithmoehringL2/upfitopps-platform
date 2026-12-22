@@ -303,20 +303,15 @@ def snapshot(place: Any) -> dict[str, Any]:
     }
 
 
-# A company with no website passes only on the same name plus the phone or street.
-# Set to False to send every company without a website to review.
-CONFIRM_WITHOUT_WEBSITE = True
-
-
 # ── is it confirmed? ─────────────────────────────────────────────────────────
 def open_questions(
     match: dict[str, Any], website: Optional[str], website_status: Optional[str], industry: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """What a person still has to settle before a VIO company counts as
     confirmed; [] = confirmed. Confirmed is earned: an accepted listing, a
-    readable website that matches (or, with no website at all, the same name plus
-    the phone or street), and an industry the run asked for. `name_only` and
-    `blocked` websites already have their own review item."""
+    readable website that matches, and an industry the run asked for. No website
+    always means review: Google often just doesn't list the one they have.
+    `name_only` and `blocked` websites already have their own review item."""
     out: list[dict[str, Any]] = []
     if match.get("decision") != ACCEPT:
         out.append({"kind": "listing", "reason": match.get("reason") or "no_listing",
@@ -329,9 +324,7 @@ def open_questions(
             out.append({"kind": "website", "reason": "site_rejected", "root_domain": cleanup.root_domain(website)})
         elif website_status not in ("verified", "name_only", "blocked"):
             out.append({"kind": "website", "reason": "site_unreachable", "root_domain": cleanup.root_domain(website)})
-    elif match.get("decision") == ACCEPT and not (
-        CONFIRM_WITHOUT_WEBSITE and match.get("name") == SAME and {"phone", "street"} & set(match.get("support") or [])
-    ):
+    elif match.get("decision") == ACCEPT:  # otherwise the listing item already says to look it up
         out.append({"kind": "website", "reason": "no_website"})
     if industry.get("reason"):
         out.append({"kind": "industry", **industry})

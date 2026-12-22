@@ -112,7 +112,7 @@ check("dead site", reasons(OK, "https://acmeroofing.com", "none"), ["site_unreac
 check("blocked site has its own item", reasons(OK, "https://acmeroofing.com", "blocked"), [])
 check("only a Facebook page", reasons({**OK, "support": ["street"]}, "https://m.facebook.com/x/", "none"), ["social_only"])
 check("no site, area only", reasons(OK, None, "none"), ["no_website"])
-check("no site, phone agrees", reasons({**OK, "support": ["phone"]}, None, "none"), [])
+check("no site, even when phone and street agree", reasons({**OK, "support": ["phone", "street"]}, None, "none"), ["no_website"])
 check("VIO only", reasons({}, None, "none"), ["no_listing"])
 check("industry", reasons(OK, "https://acmeroofing.com", "verified", {"reason": "industry_differs"}), ["industry_differs"])
 
