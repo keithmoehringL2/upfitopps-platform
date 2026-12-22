@@ -24,7 +24,7 @@ COMPANY_COLUMNS = [
 
 CONTACT_COLUMNS = [
     "company_ref", "company_id", "first_name", "last_name", "title", "email", "phone",
-    "role_category", "current_status", "is_suggested_decision_maker", "source", "evidence_url",
+    "role_category", "current_status", "is_suggested_decision_maker", "is_possible_contact", "source", "evidence_url",
 ]
 
 
@@ -82,8 +82,10 @@ def company_row(c: dict, *, source: str = "local_search", owner_email: str = "",
     }
 
 
-def contact_row(k: dict, company_ref: str) -> dict:
-    """Map a prep_contacts DB row to an OF-1 contacts.csv row dict."""
+def contact_row(k: dict, company_ref: str, source_tool: str = "") -> dict:
+    """Map a prep_contacts DB row to an OF-1 contacts.csv row dict. Nobody has
+    looked at the contacts yet when the worker exports, so each is a possible
+    contact unless it came from the distributor's own list (a client run)."""
     return {
         "company_ref": _s(company_ref),
         "company_id": "",
@@ -95,6 +97,7 @@ def contact_row(k: dict, company_ref: str) -> dict:
         "role_category": _s(k.get("role_category")),
         "current_status": _s(k.get("current_status")),
         "is_suggested_decision_maker": _s(bool(k.get("is_suggested_decision_maker"))),
+        "is_possible_contact": _s(not (k.get("source") == "manual" or (source_tool == "client" and k.get("source") == "source"))),
         # OF: source_data | website ("source" is the DB value for file contacts).
         "source": "source_data" if k.get("source") == "source" else _s(k.get("source") or "website"),
         "evidence_url": _s(k.get("evidence_url")),

@@ -54,7 +54,7 @@
 | `latitude` | optional | platform | float | Imported (approved). |
 | `longitude` | optional | platform | float | Imported (approved). |
 | `source` | optional | pipeline | `client` \| `local_search` \| `vio` \| `platform` | Which tool/source produced the row. |
-| `website_status` | optional | pipeline | `verified` \| `name_only` \| `rejected` \| `none` | SH-6. |
+| `website_status` | optional | pipeline | `verified` \| `name_only` \| `rejected` \| `blocked` \| `none` | SH-6. Blank when a reviewer entered the website. |
 | `identity_status` | optional | pipeline→platform (Phase 4) | `verified` \| `unverified` | Whether website/address was confirmed. Platform stores it in Phase 4 (change #7); carried in the file from Phase 1. |
 | `excluded_from_cohort` | optional | pipeline→platform (Phase 4) | bool | Blocks a company (and its records) from manufacturer views. Platform respects it in Phase 4 (change #6). |
 | `source_program_id` | optional | pipeline | UUID | Resolved program id, for merger/audit provenance (the importer takes `program_code`). |
@@ -80,6 +80,7 @@
 | `role_category` | optional | pipeline | enum | owner \| executive \| fleet_or_operations \| purchasing \| office \| sales \| technician \| other (SH-9 / Appendix D). |
 | `current_status` | optional | pipeline | `current` \| `historical` \| `unclear` | SH-9 Pass B. |
 | `is_suggested_decision_maker` | optional | platform* | bool | Only current + owner/exec/fleet/purchasing. Informational; never the confirmed primary DM (a rep confirms that in-app). |
+| `is_possible_contact` | optional | platform* | bool | `true` = nobody has checked this person. `false` when a reviewer resolved the company's card or added the contact, or it came from the distributor's own list. Blank counts as `true`. The company page labels these "Possible contact" until someone confirms them. |
 | `source` | optional | pipeline | `source_data` \| `website` | Source data always beats website data on merge. |
 | `evidence_url` | optional | pipeline | URL | Page the person was found on. |
 

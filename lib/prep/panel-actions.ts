@@ -6,7 +6,7 @@
 // Nothing here runs the pipeline; resolving a review item records a decision and
 // updates state (re-running the affected companies is the worker's job).
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 
 import { getAuthContext, getCurrentUser } from "@/lib/auth/dal";
 import { getDb } from "@/lib/db/client";
@@ -18,6 +18,7 @@ import {
   prepContacts,
   prepExportBatches,
   prepExportRows,
+  prepIndustries,
   prepJobTimings,
   prepReviewItems,
   prepRuns,
@@ -25,6 +26,7 @@ import {
   prepSourceRecords,
   prepDecisions,
 } from "@/lib/db/prep-schema";
+import { listIndustriesAction } from "@/lib/prep/actions";
 import { CLIENT_COMPANY_COLUMNS, COMPANY_COLUMNS, CONTACT_COLUMNS, type ExportVariant, companyToRow, contactToRow, toCsv } from "@/lib/prep/of-columns";
 
 async function requireL2(): Promise<boolean> {
@@ -273,7 +275,7 @@ export interface ReviewItem {
   companyIds: string[] | null;
   link: string | null; // website to open (new tab) to confirm the record
   company: ReviewCompany | null; // the company this item concerns, editable inline
-  contacts: ReviewContact[]; // the company's contacts (for the M5 spot-check)
+  contacts: ReviewContact[]; // the company's contacts, reviewed on the same card
 }
 
 const QUEUE_LABELS: Record<string, string> = {
@@ -281,7 +283,6 @@ const QUEUE_LABELS: Record<string, string> = {
   M2: "List confirmations",
   M3: "VIO entity check",
   M4: "Identity & name",
-  M5: "Contact spot-check",
   M6: "Preview errors",
 };
 
@@ -289,23 +290,28 @@ export async function queueLabelsAction(): Promise<Record<string, string>> {
   return QUEUE_LABELS;
 }
 
+// M5 was a contact spot-check. Contacts are no longer reviewed on their own, so
+// items left open on older runs are ignored everywhere.
+const NOT_RETIRED = ne(prepReviewItems.queue, "M5");
+
 /** Keep a reviewed run's status in step with its review queue: a run in review
  * with nothing left open becomes complete, and a complete run that gains an open
- * item (e.g. the M5 spot-check, created when the panel first opens it) goes back
+ * item (e.g. an unknown industry, found when the panel opens it) goes back
  * to review. The hidden "unknown abbreviations" list doesn't count. Runs that are
  * pending, running, failed or canceled are left alone. */
 async function syncRunReviewStatus(runId: string): Promise<void> {
   const prep = getPrepDb();
   const run = (await prep.select({ status: prepRuns.status }).from(prepRuns).where(eq(prepRuns.id, runId)).limit(1))[0];
   if (!run || (run.status !== "review" && run.status !== "complete")) return;
-  const open = (await prep
+  const open = ((await prep
     .select({ n: sql<number>`count(*)::int` })
     .from(prepReviewItems)
     .where(and(
       eq(prepReviewItems.runId, runId),
       eq(prepReviewItems.status, "open"),
+      NOT_RETIRED,
       sql`coalesce(${prepReviewItems.payload}->>'kind', '') <> 'vio_abbreviations'`,
-    )))[0]?.n ?? 0;
+    )))[0]?.n ?? 0) + (await unknownIndustryCompanies(runId)).length;
   const next = open > 0 ? "review" : "complete";
   if (next === run.status) return;
   await prep.update(prepRuns)
@@ -313,47 +319,57 @@ async function syncRunReviewStatus(runId: string): Promise<void> {
     .where(eq(prepRuns.id, runId));
 }
 
-/** M5 (RV-1): a contact spot-check of the top 10% of companies by priority that
- * have at least one contact. Idempotent — only creates items that don't exist. */
-export async function ensureContactSpotCheckAction(runId: string): Promise<{ created: number } | { error: string }> {
-  if (!(await requireL2())) return { error: "not_authorized" };
-  const prep = getPrepDb();
-  const run = (await prep.select({ d: prepRuns.distributorId }).from(prepRuns).where(eq(prepRuns.id, runId)).limit(1))[0];
-  if (!run) return { error: "run_not_found" };
+/** Is this an industry on L2's list? With no list loaded, any label passes. */
+async function industryChecker(): Promise<(label: string | null | undefined) => boolean> {
+  const known = new Set((await listIndustriesAction()).map((n) => n.toLowerCase()));
+  return (label) => {
+    const v = (label ?? "").trim().toLowerCase();
+    return Boolean(v) && (known.size === 0 || known.has(v));
+  };
+}
 
-  const ranked = await prep
-    .select({ id: prepCompanies.id, score: prepCompanies.priorityScore })
+/** Companies whose industry is blank or not on L2's list. They always count as
+ * needing review, whatever was decided on their cards, until someone picks an
+ * industry or excludes them. */
+async function unknownIndustryCompanies(runId: string) {
+  const isKnown = await industryChecker();
+  const rows = await getPrepDb()
+    .select({ id: prepCompanies.id, distributorId: prepCompanies.distributorId, name: prepCompanies.name, industry: prepCompanies.industry })
     .from(prepCompanies)
-    .where(eq(prepCompanies.runId, runId))
-    .orderBy(desc(prepCompanies.priorityScore));
-  if (ranked.length === 0) return { created: 0 };
+    .where(and(eq(prepCompanies.runId, runId), eq(prepCompanies.excludedFromCohort, false), sql`${prepCompanies.pipelineState} <> 'held'`));
+  return rows.filter((r) => !isKnown(r.industry));
+}
 
-  const topN = Math.max(1, Math.ceil(ranked.length * 0.1));
-  const candidates = ranked.slice(0, topN).map((r) => r.id);
-  const withContacts = new Set(
-    (await prep
-      .select({ cid: prepContacts.companyId })
-      .from(prepContacts)
-      .where(inArray(prepContacts.companyId, candidates))).map((r) => r.cid as string),
-  );
-  const existing = new Set(
-    (await prep
-      .select({ ids: prepReviewItems.companyIds })
-      .from(prepReviewItems)
-      .where(and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.queue, "M5"))))
-      .flatMap((r) => (r.ids as string[] | null) ?? []),
-  );
-
-  let created = 0;
-  for (const cid of candidates) {
-    if (!withContacts.has(cid) || existing.has(cid)) continue;
-    await prep.insert(prepReviewItems).values({
-      runId, distributorId: run.d, queue: "M5",
-      companyIds: [cid], payload: { reason: "contact_spot_check" },
-    });
-    created++;
+/** Give every company with an unknown industry an open review item, so it shows
+ * in the panel. Covers runs made before the worker did this, and cards skipped
+ * without an industry. */
+async function ensureIndustryItems(runId: string): Promise<number> {
+  const prep = getPrepDb();
+  const unknown = await unknownIndustryCompanies(runId);
+  if (!unknown.length) return 0;
+  const open = new Set((await prep
+    .select({ ids: prepReviewItems.companyIds })
+    .from(prepReviewItems)
+    .where(and(
+      eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "open"),
+      sql`${prepReviewItems.payload}->>'reason' = 'industry_unknown'`,
+    ))).flatMap((r) => (r.ids as string[] | null) ?? []));
+  const missing = unknown.filter((c) => !open.has(c.id));
+  if (missing.length) {
+    await prep.insert(prepReviewItems).values(missing.map((c) => ({
+      runId, distributorId: c.distributorId, queue: "M4" as const, companyIds: [c.id],
+      payload: { kind: "industry", reason: "industry_unknown", value: c.industry || null, record_name: c.name },
+    })));
   }
-  if (created) await syncRunReviewStatus(runId);
+  return missing.length;
+}
+
+/** Run when the panel opens a run: give every company with an unknown industry
+ * its review item, and bring the run's status up to date. */
+export async function openRunForReviewAction(runId: string): Promise<{ created: number } | { error: string }> {
+  if (!(await requireL2())) return { error: "not_authorized" };
+  const created = await ensureIndustryItems(runId);
+  await syncRunReviewStatus(runId);
   return { created };
 }
 
@@ -362,8 +378,8 @@ export async function listReviewItemsAction(runId: string, queue?: string): Prom
   if (!(await requireL2())) return [];
   const prep = getPrepDb();
   const where = queue
-    ? and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "open"), eq(prepReviewItems.queue, queue as "M1"))
-    : and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "open"));
+    ? and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "open"), NOT_RETIRED, eq(prepReviewItems.queue, queue as "M1"))
+    : and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "open"), NOT_RETIRED);
   const rows = await prep
     .select({ id: prepReviewItems.id, queue: prepReviewItems.queue, payload: prepReviewItems.payload, companyIds: prepReviewItems.companyIds })
     .from(prepReviewItems)
@@ -493,7 +509,7 @@ function toReviewContact(k: Record<string, unknown>): ReviewContact {
   };
 }
 
-/** Operator edit of a single contact in the spot-check (name, title, email,
+/** Operator edit of a single contact (name, title, email,
  * phone, decision-maker flag). */
 export async function updateContactAction(contactId: string, input: ReviewContactInput): Promise<{ ok: true; contact: ReviewContact } | { error: string }> {
   if (!(await requireL2())) return { error: "not_authorized" };
@@ -612,7 +628,7 @@ export async function holdbackReviewItemAction(itemId: string): Promise<{ ok: tr
   return resolveReviewItemAction(itemId, "resolved", "unresolved review", "exclude");
 }
 
-export interface SpotCheckCompanyInput {
+export interface ReviewedCompanyInput {
   name?: string;
   website?: string;
   address?: string;
@@ -624,7 +640,7 @@ export interface SpotCheckCompanyInput {
   industry?: string;
   priority?: string;
 }
-export interface SpotCheckContactInput {
+export interface ReviewedContactInput {
   id?: string; // omitted = a new contact to insert
   firstName?: string;
   lastName?: string;
@@ -632,17 +648,82 @@ export interface SpotCheckContactInput {
   isSuggestedDecisionMaker?: boolean;
 }
 
-/** Commit the whole Contact spot-check card at once, then resolve it: write the
+interface ListingPayload {
+  kind?: string;
+  listing?: { place_id?: string; website?: string; lat?: number | null; lng?: number | null; review_count?: number } | null;
+}
+
+function hostOf(url: string | undefined): string | null {
+  try { return url ? new URL(url).hostname.replace(/^www\./, "").toLowerCase() : null; } catch { return null; }
+}
+
+/** The reviewer's call on a flagged Google listing. "google": it is this
+ * company, so attach it. "vio": it isn't, so remove its Place ID, location and
+ * the priority its reviews and website earned. (Name, address, phone and website come from
+ * the card itself.) The listing is read from the review item, never the browser. */
+async function listingUpdate(
+  choice: { itemId: string; use: "google" | "vio" },
+  current: typeof prepCompanies.$inferSelect,
+): Promise<Partial<typeof prepCompanies.$inferInsert>> {
+  const item = (await getPrepDb().select({ payload: prepReviewItems.payload }).from(prepReviewItems).where(eq(prepReviewItems.id, choice.itemId)).limit(1))[0];
+  const payload = (item?.payload ?? {}) as ListingPayload;
+  if (payload.kind !== "listing") return {};
+  const g = choice.use === "google" ? payload.listing : null;
+  if (choice.use === "google" && !g?.place_id) return {};
+  const update: Partial<typeof prepCompanies.$inferInsert> = {
+    placeId: g?.place_id ?? null, lat: g?.lat ?? null, lng: g?.lng ?? null,
+    identityStatus: g ? "confirmed" : "unverified",
+    rootDomain: hostOf(g?.website),
+  };
+  // Re-score the signals that came from the listing (the scale and labels are
+  // worker/priority.py's). A reviewer's own priority is left alone.
+  const note = current.priorityExplanation ?? "";
+  if (note.startsWith("Set by reviewer")) return update;
+  const signals = { ...((current.prioritySignals ?? {}) as Record<string, boolean>) };
+  let labels = note.replace(/^\d+ signals?: /, "").split(", ").filter((l) => l && l !== "none");
+  const set = (key: string, label: string, on: boolean) => {
+    signals[key] = on;
+    labels = labels.filter((l) => l !== label);
+    if (on) labels.push(label);
+  };
+  set("reviews_20plus", "20+ Google reviews", (g?.review_count ?? 0) >= 20);
+  if (!g) set("website_fresh_mobile", "website updated <12mo and mobile-ready", false);
+  const n = Object.values(signals).filter(Boolean).length;
+  update.prioritySignals = signals;
+  update.priorityScore = n >= 5 ? 5 : n >= 3 ? 4 : n + 1;
+  update.priorityExplanation = `${n} signal${n === 1 ? "" : "s"}: ${labels.join(", ") || "none"}`;
+  return update;
+}
+
+/** website_status for the export, by company: the check on the website the
+ * company still carries. A website a reviewer typed in has no check, so blank. */
+async function websiteStatuses(comps: { id: string; website: string | null }[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!comps.length) return out;
+  const site = new Map(comps.map((c) => [c.id, c.website]));
+  const rows = await getPrepDb()
+    .select({ companyId: prepCompanyLinks.companyId, website: prepSourceRecords.website, status: prepSourceRecords.websiteStatus })
+    .from(prepCompanyLinks)
+    .innerJoin(prepSourceRecords, eq(prepSourceRecords.id, prepCompanyLinks.sourceRecordId))
+    .where(inArray(prepCompanyLinks.companyId, comps.map((c) => c.id)));
+  for (const r of rows) {
+    if (r.status && (r.website || null) === (site.get(r.companyId) || null)) out.set(r.companyId, r.status);
+  }
+  return out;
+}
+
+/** Commit a company's whole review card at once, then resolve it: write the
  * edited company fields + each contact (update existing, insert new, delete
  * removed), all against the company/contact records, and record the resolve
  * decision. Nothing is written until the operator hits Resolve. */
-export async function commitSpotCheckAction(
+export async function commitCompanyReviewAction(
   itemId: string | string[], // one item, or every open issue on one company's card
   data: {
     companyId: string | null;
-    company: SpotCheckCompanyInput;
-    contacts: SpotCheckContactInput[];
+    company: ReviewedCompanyInput;
+    contacts: ReviewedContactInput[];
     removedContactIds: string[];
+    listing?: { itemId: string; use: "google" | "vio" }; // which side of a flagged Google listing the reviewer picked
   },
   reasonCode: string,
 ): Promise<{ ok: true } | { error: string }> {
@@ -654,13 +735,21 @@ export async function commitSpotCheckAction(
 
   if (companyId) {
     const current = (await prep.select().from(prepCompanies).where(eq(prepCompanies.id, companyId)).limit(1))[0];
+    // Nothing is saved until the industry is known: resolving is what confirms a company.
+    if (current && !(await industryChecker())("industry" in company ? company.industry : current.industry)) {
+      return { error: "industry_required" };
+    }
     if (current) {
-      const cols: [keyof SpotCheckCompanyInput, string][] = [
+      const cols: [keyof ReviewedCompanyInput, string][] = [
         ["name", "name"], ["website", "website"], ["address", "address"],
         ["city", "city"], ["state", "state"], ["zip5", "zip5"], ["phone", "phone"], ["email", "email"], ["industry", "industry"],
       ];
-      const update: Record<string, string | number> = {};
+      const update: Record<string, unknown> = {};
       const changed: { field: string; value: string }[] = [];
+      if (data.listing) {
+        Object.assign(update, await listingUpdate(data.listing, current));
+        if ("placeId" in update) changed.push({ field: "place_id", value: String(update.placeId ?? "") });
+      }
       for (const [f, col] of cols) {
         if (f in company) {
           const v = (company[f] ?? "").trim();
@@ -748,12 +837,25 @@ export interface ExportPreview {
 // Company ids in a run that have an OPEN review item — listed directly in a review
 // item's company_ids (match review) or via a source record flagged by a
 // site-location / site-blocked / name item (resolved through the company links).
+// A company with an unknown industry is always in the set, item or not.
 async function flaggedCompanyIds(runId: string): Promise<Set<string>> {
+  const companyIds = await companyIdsOfItems(and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "open"), NOT_RETIRED));
+  for (const c of await unknownIndustryCompanies(runId)) companyIds.add(c.id);
+  return companyIds;
+}
+
+/** Companies a person has reviewed: someone resolved a card that shows the
+ * company with its contacts (M4, and M5 on older runs). Skipping doesn't count. */
+async function reviewedCompanyIds(runId: string): Promise<Set<string>> {
+  return companyIdsOfItems(and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "resolved"), inArray(prepReviewItems.queue, ["M4", "M5"])));
+}
+
+async function companyIdsOfItems(where: SQL | undefined): Promise<Set<string>> {
   const prep = getPrepDb();
   const items = await prep
     .select({ companyIds: prepReviewItems.companyIds, payload: prepReviewItems.payload })
     .from(prepReviewItems)
-    .where(and(eq(prepReviewItems.runId, runId), eq(prepReviewItems.status, "open")));
+    .where(where);
   const companyIds = new Set<string>();
   const srIds = new Set<string>();
   for (const it of items) {
@@ -817,13 +919,20 @@ export async function exportRunAction(
 
   const comps = await readyCompanies(runId, filter);
   // The run's tool is the OF `source`; owner email (client runs, CP-3) is on the company.
+  const siteStatus = await websiteStatuses(comps);
   const companyRows = comps.map((c) =>
-    companyToRow(c as unknown as Record<string, unknown>, { source: run.tool, ownerEmail: c.ownerEmail ?? "" }),
+    companyToRow(c as unknown as Record<string, unknown>, { source: run.tool, ownerEmail: c.ownerEmail ?? "", websiteStatus: siteStatus.get(c.id) }),
   );
+  // Contacts nobody has looked at go out as possible contacts. A resolved card, a
+  // contact added by hand, or the distributor's own list (client run) settles it.
+  const reviewed = await reviewedCompanyIds(runId);
   const contactRows: ReturnType<typeof contactToRow>[] = [];
   for (const c of comps) {
     const ks = await prep.select().from(prepContacts).where(eq(prepContacts.companyId, c.id)).orderBy(asc(prepContacts.lastName));
-    for (const k of ks) contactRows.push(contactToRow(k as unknown as Record<string, unknown>, c.id));
+    for (const k of ks) {
+      const known = reviewed.has(c.id) || k.source === "manual" || (run.tool === "client" && k.source === "source");
+      contactRows.push(contactToRow(k as unknown as Record<string, unknown>, c.id, !known));
+    }
   }
   // Client = import-ready columns only (to share for review); Audit = everything.
   // The stored export rows always keep the full row either way.
@@ -858,8 +967,9 @@ export async function auditCsvAction(runId: string): Promise<{ csv: string } | {
   const prep = getPrepDb();
   const comps = await prep.select().from(prepCompanies).where(eq(prepCompanies.runId, runId)).orderBy(asc(prepCompanies.name));
   const cols = [...COMPANY_COLUMNS, "pipeline_state", "hold_reason"];
+  const siteStatus = await websiteStatuses(comps);
   const rows = comps.map((c) => ({
-    ...companyToRow(c as unknown as Record<string, unknown>),
+    ...companyToRow(c as unknown as Record<string, unknown>, { websiteStatus: siteStatus.get(c.id) }),
     pipeline_state: c.pipelineState,
     hold_reason: c.holdReason ?? "",
   }));

@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 import psycopg
 
-from . import cleanup, client, contacts, crawl, export, matching, namecheck, priority, region, search, sitecontact, vio
+from . import cleanup, client, contacts, crawl, export, listing, matching, namecheck, priority, region, search, sitecontact, vio
 from .adapters import get_address_checker, get_ai, get_places, get_website_fetcher, get_website_renderer
 from .adapters.ai import STRONG_AI_MODEL
 from .adapters.base import AddressQuery, AiRequest
@@ -150,7 +150,7 @@ def address_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 # Open review items that keep a run in "review". The "unknown abbreviations" list
 # (M2 vio_abbreviations) is hidden from reviewers, so it doesn't count.
 _OPEN_REVIEWS_SQL = (
-    "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open' "
+    "SELECT count(*) n FROM prep_review_items WHERE run_id=%s AND status='open' AND queue <> 'M5' "
     "AND coalesce(payload->>'kind', '') <> 'vio_abbreviations'"
 )
 
@@ -181,51 +181,105 @@ def _places_search_best(places, name: str, phone: str, city: str, state: str, al
     return None
 
 
+# prep_source_records.secondary_values for VIO records: the values we started
+# from and everything decided about them, so later stages (and the review card)
+# never have to guess where a value came from.
+#   vio      the registration's own name, address, phone and industry
+#   match    listing.Match as a dict; `listing` is Google's side of it
+#   profile  the business name and trades its website shows (vio_profile)
+#   industry listing.settle_industry's answer
+_VIO_FIELDS = ("name", "street", "unit", "city", "state", "zip5", "phone", "industry")
+
+
+def _vio_values(row: dict[str, Any]) -> dict[str, Any]:
+    """The registration's own values, whatever has been filled in since."""
+    return (row.get("secondary_values") or {}).get("vio") or {}
+
+
+def _vio_match(row: dict[str, Any]) -> dict[str, Any]:
+    return (row.get("secondary_values") or {}).get("match") or {}
+
+
+def _known_names(row: dict[str, Any]) -> list[Optional[str]]:
+    """Names a VIO company goes by: the registration's, then its Google listing's
+    (only when the listing's details are used)."""
+    m = _vio_match(row)
+    google = (m.get("listing") or {}).get("name") if m.get("fill") else None
+    return [_vio_values(row).get("name") or row.get("name"), google]
+
+
+def _on_site(text: str, row: dict[str, Any]) -> bool:
+    """The record's phone or address appears on the page. A VIO record may match
+    on the registration's values or on Google's."""
+    return any(
+        crawl.phone_on_page(text, v.get("phone")) or crawl.address_on_page(text, v.get("street"), v.get("zip5"))
+        for v in (row, _vio_values(row))
+        if v
+    )
+
+
 @register("places_lookup")
 def places_lookup(conn: psycopg.Connection, job: dict[str, Any]) -> int:
-    """SH-8: for each source record without a Place ID, look it up (name+phone,
-    then name+city) and attach place_id, coords, phone, website (if blank) and
-    review count. Records that already carry a Place ID (e.g. local-search rows)
-    are left alone. Returns the number matched to a place."""
+    """SH-8 for VIO records: find each registration's Google listing by NAME,
+    backed up by phone, street, ZIP or city (worker.listing). Every in-region
+    result of both searches (name + phone, name + city) is compared, not just the
+    first. When the listing is the right one its address, phone and website
+    replace the VIO values, which stay in secondary_values; a listing under a
+    different name is never used. Returns the number of records filled."""
     payload = job.get("payload") or {}
     run_id = payload.get("run_id") or job.get("run_id")
     places = get_places()
     run_states = _run_target_states(conn, run_id)
 
     rows = conn.execute(
-        "SELECT id, name, phone, city, state, place_id FROM prep_source_records WHERE run_id=%s",
+        "SELECT id, name, street, unit, city, state, zip5, phone, industry, place_id, name_truncated, "
+        "secondary_values FROM prep_source_records WHERE run_id=%s",
         (run_id,),
     ).fetchall()
 
     found = 0
     with conn.transaction():
         for r in rows:
-            if r["place_id"]:
-                continue
             name = (r["name"] or "").strip()
-            if not name:
+            if r["place_id"] or not name:
                 continue
-            res = _places_search_best(
-                places, name, (r["phone"] or "").strip(), (r["city"] or "").strip(), (r["state"] or "").strip(),
-                region.allowed_states(run_states, r["state"]),
-            )
-            if res is None:
-                continue
+            vio_vals = {f: r[f] for f in _VIO_FIELDS}
+            allowed = region.allowed_states(run_states, r["state"])
+            hits: list = []
+            m = listing.Match()
+            queries = [f"{name} {r['phone']}"] if r["phone"] else []
+            if r["city"] or r["state"]:  # name alone is too broad
+                queries.append(", ".join(p for p in (name, r["city"], r["state"]) if p))
+            for q in queries:
+                hits += [h for h in places.search_text(q) if region.in_region(h.formatted_address, allowed)]
+                m = listing.choose(vio_vals, hits, bool(r["name_truncated"]))
+                if m.decision == listing.ACCEPT and m.name == listing.SAME and m.strong:
+                    break  # nothing the second search finds could beat it
+
+            snap = listing.snapshot(m.place) if m.place is not None else None
+            sv = {
+                **(r["secondary_values"] or {}),
+                "vio": vio_vals,
+                "match": {"decision": m.decision, "name": m.name, "support": m.support, "reason": m.reason,
+                          "fill": m.fill, "listing": snap},
+            }
+            updates: dict[str, Any] = {"secondary_values": json.dumps(sv)}
+            if m.fill and snap:
+                updates.update({
+                    "place_id": snap["place_id"], "lat": snap["lat"], "lng": snap["lng"],
+                    "review_count": snap["review_count"], "website": snap["website"] or None,
+                    "phone": snap["phone"] or r["phone"],
+                })
+                if snap["street"]:  # an address moves whole; a service-area listing has none
+                    updates.update({
+                        "street": cleanup.titlecase_address(snap["street"]), "unit": snap["unit"] or None,
+                        "city": snap["city"] or None, "state": snap["state"] or None, "zip5": snap["zip5"] or None,
+                    })
+                found += 1
             conn.execute(
-                "UPDATE prep_source_records SET place_id=%s, lat=COALESCE(lat, %s), lng=COALESCE(lng, %s), "
-                "phone=COALESCE(NULLIF(phone, ''), %s), website=COALESCE(NULLIF(website, ''), %s), "
-                "review_count=%s WHERE id=%s",
-                (
-                    res.place_id,
-                    res.lat,
-                    res.lng,
-                    cleanup.normalize_phone(res.phone),
-                    res.website or None,
-                    res.review_count,
-                    r["id"],
-                ),
+                f"UPDATE prep_source_records SET {', '.join(f'{k}=%s' for k in updates)} WHERE id=%s",
+                (*updates.values(), r["id"]),
             )
-            found += 1
 
     log.info("places_lookup run=%s found=%s", run_id, found)
     return found
@@ -235,15 +289,17 @@ def places_lookup(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 def website_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     """SH-4: choose a candidate website and set root_domain. Priority: the
     record's own URL → (contact email domains, applied at assembly once contacts
-    exist) → Google listing → one name+city search. Verification/status is SH-6
-    (Piece 14). Returns how many records got a usable website."""
+    exist) → Google listing → one name+city search, which only counts results
+    under the company's own name. VIO records skip that search: places_lookup has
+    already compared every result. Verification/status is SH-6 (Piece 14).
+    Returns how many records got a usable website."""
     payload = job.get("payload") or {}
     run_id = payload.get("run_id") or job.get("run_id")
     places = get_places()
     run_states = _run_target_states(conn, run_id)
 
     rows = conn.execute(
-        "SELECT id, name, city, state, website FROM prep_source_records WHERE run_id=%s",
+        "SELECT id, label, name, city, state, website FROM prep_source_records WHERE run_id=%s",
         (run_id,),
     ).fetchall()
 
@@ -254,12 +310,16 @@ def website_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             chosen = cleanup.pick_website(candidates)
             if chosen is None:
                 name = (r["name"] or "").strip()
-                if name:
+                if name and r["label"] != "vio":
                     parts = [p for p in (name, (r["city"] or "").strip(), (r["state"] or "").strip()) if p]
                     if len(parts) >= 2:
                         allowed = region.allowed_states(run_states, r["state"])
                         for h in places.search_text(", ".join(parts)):
-                            if h.website and region.in_region(h.formatted_address, allowed):
+                            if (
+                                h.website
+                                and region.in_region(h.formatted_address, allowed)
+                                and listing.compare_names(name, h.name, (r["city"],)) != listing.DIFFERENT
+                            ):
                                 candidates.append(h.website)
                         chosen = cleanup.pick_website(candidates)
             if chosen:
@@ -410,7 +470,8 @@ def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             (run_id,),
         )
         for r in conn.execute(
-            "SELECT id, distributor_id, name, root_domain, phone, street, zip5 FROM prep_source_records WHERE run_id=%s",
+            "SELECT id, distributor_id, name, root_domain, phone, street, zip5, secondary_values "
+            "FROM prep_source_records WHERE run_id=%s",
             (run_id,),
         ).fetchall():
             rd = r["root_domain"]
@@ -444,7 +505,7 @@ def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 continue
             text = crawl.extract_text(" ".join((p["content"] or "") for p in pages))
             name_ok = _provisional_name_match(r["name"] or "", text)
-            signal = crawl.phone_on_page(text, r["phone"]) or crawl.address_on_page(text, r["street"], r["zip5"])
+            signal = _on_site(text, r)
             conn.execute(
                 "UPDATE prep_source_records SET website_status=%s WHERE id=%s",
                 (crawl.website_status(True, name_ok, signal), r["id"]),
@@ -511,10 +572,11 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     abbrev = _load_abbrev(conn, sv)
     generic = namecheck.DEFAULT_GENERIC_WORDS
     ai = get_ai()
-    ai_cache: dict[str, Optional[dict]] = {}
+    ai_cache: dict[tuple, Optional[dict]] = {}  # per domain + name
 
     rows = conn.execute(
-        "SELECT id, distributor_id, name, root_domain, phone, street, zip5 FROM prep_source_records "
+        "SELECT id, distributor_id, label, name, city, root_domain, phone, street, zip5, name_truncated, "
+        "secondary_values FROM prep_source_records "
         "WHERE run_id=%s AND root_domain IS NOT NULL AND root_domain <> ''",
         (run_id,),
     ).fetchall()
@@ -529,16 +591,28 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             html = " ".join((p["content"] or "") for p in pages)
             site_names = namecheck.extract_site_names(html)
             text = crawl.extract_text(html)
-            signal = crawl.phone_on_page(text, r["phone"]) or crawl.address_on_page(text, r["street"], r["zip5"])
+            signal = _on_site(text, r)
             score, dmatch, _matched = namecheck.best_name_match(r["name"] or "", site_names, abbrev, generic)
             band = namecheck.name_band(score, dmatch, signal)
+            backed = signal
+            if r["label"] == "vio":
+                # Name first: compare what identifies the company, not trade words.
+                # The website comes from its Google listing, so an accepted listing
+                # and the same name on the site back each other up.
+                verdicts = [listing.best_name(_known_names(r), sn, (r["city"],), bool(r["name_truncated"]))
+                            for sn in site_names]
+                same, close = listing.SAME in verdicts, listing.CLOSE in verdicts
+                dmatch = same or close
+                score = 1.0 if same else (0.8 if close else min(score, 0.5))
+                backed = signal or (same and _vio_match(r).get("decision") == listing.ACCEPT)
+                band = "pass" if same or (close and signal) else ("ai" if close or signal else "fail")
 
             if band == "pass":
                 outcome = "pass"
             elif band == "fail":
                 outcome = "fail"
             else:  # ai band — one call per domain, cached; stub → unsure → review
-                if rd not in ai_cache:
+                if (rd, r["name"]) not in ai_cache:
                     ai_res = ai.complete(
                         AiRequest(
                             purpose="name_check",
@@ -547,7 +621,7 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                             max_tokens=400,
                         )
                     )
-                    ai_cache[rd] = _parse_json(ai_res.text)
+                    ai_cache[(rd, r["name"])] = _parse_json(ai_res.text)
                     conn.execute(
                         "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) VALUES (%s,%s,%s,%s,%s)",
                         (
@@ -555,10 +629,10 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                             "name_check",
                             ai_res.model,
                             (ai_res.input_tokens + ai_res.output_tokens),
-                            json.dumps({"domain": rd, "parsed": ai_cache[rd]}),
+                            json.dumps({"domain": rd, "parsed": ai_cache[(rd, r["name"])]}),
                         ),
                     )
-                res = ai_cache[rd] or {}
+                res = ai_cache[(rd, r["name"])] or {}
                 same, rel = res.get("same_business"), res.get("relationship")
                 if same == "yes" and rel in ("same_business", None):
                     outcome = "pass"
@@ -567,12 +641,12 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 else:
                     outcome = "review"
 
-            # A name match with no phone/address on the site always goes to review.
-            if outcome == "pass" and not signal:
+            # A name match with nothing else behind it always goes to review.
+            if outcome == "pass" and not backed:
                 outcome = "review"
 
             if outcome == "pass":
-                status = "verified"  # signal guaranteed true here
+                status = "verified"
             elif outcome == "fail":
                 status = "rejected"
             else:  # review
@@ -760,7 +834,9 @@ def _load_shared_identifiers(conn: psycopg.Connection, distributor_id: Any) -> t
 def _pick_primary(members: list[dict]) -> dict:
     def rank(m):
         r = m["_row"]
-        return (1 if r["place_id"] else 0, 1 if r["website_status"] == "verified" else 0, r["review_count"] or 0)
+        # A VIO listing still in question ranks below an accepted one.
+        place = 0 if not r["place_id"] else (2 if _vio_match(r).get("decision", listing.ACCEPT) == listing.ACCEPT else 1)
+        return (place, 1 if r["website_status"] == "verified" else 0, r["review_count"] or 0)
     return max(members, key=rank)
 
 
@@ -833,7 +909,7 @@ def site_contact(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
     rows = conn.execute(
         "SELECT id, distributor_id, name, street, unit, city, state, zip5, phone, "
-        "root_domain, google_contact "
+        "root_domain, google_contact, label, secondary_values "
         "FROM prep_source_records WHERE run_id=%s "
         "AND website_status IN ('verified','name_only') "
         "AND root_domain IS NOT NULL AND root_domain <> ''",
@@ -878,6 +954,11 @@ def site_contact(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             # Never trade an in-state Google listing for an out-of-state site address.
             decision = sitecontact.keep_in_region(decision, anchor, region.allowed_states(run_states, gc.get("state")))
             chosen = decision["chosen"]
+            # Site phones come as typed ("(713) 672-7 545"); store them like every other.
+            chosen["phone"] = cleanup.normalize_phone(chosen["phone"]) or cleanup.normalize_phone(gc.get("phone")) or ""
+            m = _vio_match(r)
+            from_vio = r["label"] == "vio" and not (m.get("fill") and (m.get("listing") or {}).get("street"))
+            source = "vio" if from_vio and decision["source"] == sitecontact.SRC_GOOGLE else decision["source"]
 
             # Changing the address invalidates any prior USPS check; address_check
             # (next stage) recomputes it on the chosen address.
@@ -887,7 +968,7 @@ def site_contact(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 (
                     chosen["street"] or None, chosen["unit"] or None, chosen["city"] or None,
                     chosen["state"] or None, chosen["zip5"] or None, chosen["phone"] or None,
-                    decision["source"], json.dumps({f: gc.get(f) for f in anchor_fields}), r["id"],
+                    source, json.dumps({f: gc.get(f) for f in anchor_fields}), r["id"],
                 ),
             )
             if decision["source"] in (sitecontact.SRC_WEBSITE, sitecontact.SRC_WEBSITE_NEAREST):
@@ -902,6 +983,7 @@ def site_contact(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                             "source_record_id": str(r["id"]),
                             "record_name": r["name"],
                             "reason": decision["reason"],
+                            "compared_with": "vio" if from_vio else "google",
                             "google": {k: gc.get(k) for k in ("street", "city", "state", "zip5", "phone")},
                             "chosen": {k: chosen.get(k) for k in ("street", "city", "state", "zip5", "phone")},
                         }),
@@ -909,6 +991,113 @@ def site_contact(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 )
     log.info("site_contact run=%s from_site=%s", run_id, from_site)
     return from_site
+
+
+_SITE_PROFILE_SYSTEM = "You read a business's website and say what it is called and what it does. Answer only with JSON."
+
+
+def _site_profile_prompt(names: list[Optional[str]], site_names: list[str], text: str, industries: list[str]) -> str:
+    return (
+        f"We know this business as: {'; '.join(n for n in names if n)}.\n"
+        f"Names found on the website: {', '.join(site_names[:15]) or '(none)'}\n"
+        f"Website text (truncated):\n{text[:8000]}\n\n"
+        "Industries (use these labels exactly): " + "; ".join(industries) + "\n\n"
+        'Return ONLY JSON: {"name":"the public name the business uses for itself, without LLC/Inc","primary":"the one '
+        'industry label for its main work","also":["other labels for work it clearly offers customers"]}. '
+        "Judge by the work described, not by the business name. Making sheet metal, ductwork or HVAC parts is not "
+        'Roofing. If the text doesn\'t show what the business does, use "" for primary.'
+    )
+
+
+@register("vio_profile")
+def vio_profile(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """Name and industry for VIO records, best source first: the company's own
+    matching website, then its Google listing, then the registration. The SIC on
+    a registration is often wrong, so an industry the run didn't ask for is kept
+    for review (flag_unconfirmed), not dropped. Returns records settled."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute(
+        "SELECT settings_version_id, selected_industries FROM prep_runs WHERE id=%s", (run_id,)
+    ).fetchone()
+    _free, industries, _sic = _load_reference(conn, run["settings_version_id"] if run else None)
+    selected = set((run["selected_industries"] if run else None) or [])
+    ai = get_ai()
+    profiles: dict[str, dict] = {}  # one AI call per domain
+
+    rows = conn.execute(
+        "SELECT id, name, city, industry, root_domain, website_status, name_truncated, secondary_values "
+        "FROM prep_source_records WHERE run_id=%s AND label='vio'",
+        (run_id,),
+    ).fetchall()
+    with conn.transaction():
+        for r in rows:
+            names = _known_names(r)
+            rd = r["root_domain"]
+            profile: dict = {}
+            if rd and r["website_status"] in ("verified", "name_only"):
+                if rd not in profiles:
+                    html = " ".join(
+                        (p["content"] or "")
+                        for p in conn.execute(
+                            "SELECT content FROM prep_web_pages WHERE root_domain=%s", (rd,)
+                        ).fetchall()
+                    )
+                    res = ai.complete(AiRequest(
+                        purpose="site_profile", system=_SITE_PROFILE_SYSTEM, max_tokens=300,
+                        prompt=_site_profile_prompt(
+                            names, namecheck.extract_site_names(html), crawl.extract_text(html), sorted(industries)
+                        ),
+                    ))
+                    parsed = _parse_json(res.text)
+                    profiles[rd] = parsed if isinstance(parsed, dict) else {}
+                    conn.execute(
+                        "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) "
+                        "VALUES (%s,'site_profile',%s,%s,%s)",
+                        (run_id, res.model, res.input_tokens + res.output_tokens,
+                         json.dumps({"domain": rd, "parsed": profiles[rd]})),
+                    )
+                profile = profiles[rd]
+
+            site_name = listing.public_name(str(profile.get("name") or ""))
+            if site_name and listing.best_name(names, site_name, (r["city"],), bool(r["name_truncated"])) == listing.DIFFERENT:
+                site_name = ""
+            m = _vio_match(r)
+            google = listing.type_industries((m.get("listing") or {}).get("types") or []) if m.get("fill") else []
+            ind = listing.settle_industry(
+                _vio_values(r).get("industry") or r["industry"], profile, google, selected, industries,
+                [*names, site_name],
+            )
+            sv = {**(r["secondary_values"] or {}), "profile": profile, "industry": ind}
+            conn.execute(
+                "UPDATE prep_source_records SET name=%s, industry=%s, secondary_values=%s WHERE id=%s",
+                (site_name or names[1] or names[0], ind["value"] or r["industry"], json.dumps(sv), r["id"]),
+            )
+    log.info("vio_profile run=%s records=%s sites=%s", run_id, len(rows), len(profiles))
+    return len(rows)
+
+
+@register("vio_contact_phone")
+def vio_contact_phone(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """A registration's phone that isn't the company's main number is probably the
+    contact's cell or direct line, so keep it on the contact. Returns contacts updated."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    return conn.execute(
+        "UPDATE prep_contacts k SET phone = s.secondary_values->'vio'->>'phone' FROM prep_source_records s "
+        "WHERE s.id = k.source_record_id AND s.run_id=%s AND s.label='vio' AND k.source='source' "
+        "AND COALESCE(k.phone, '') = '' AND COALESCE(s.secondary_values->'vio'->>'phone', '') <> '' "
+        "AND s.secondary_values->'vio'->>'phone' IS DISTINCT FROM s.phone",
+        (run_id,),
+    ).rowcount
+
+
+def _has_identity(row: dict[str, Any]) -> bool:
+    """A matching website, or a Google listing we accept as this company's (a VIO
+    listing still in question doesn't count)."""
+    if row["website_status"] == "verified":
+        return True
+    return bool(row["place_id"]) and _vio_match(row).get("decision", listing.ACCEPT) == listing.ACCEPT
 
 
 @register("assemble_companies")
@@ -996,7 +1185,7 @@ def assemble_companies(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             vals = {f: pick(f) for f in _COMPANY_FIELDS}
             # Status ladder: a customer anywhere in the cluster stays a customer.
             vals["status"] = client.best_status(m["_row"]["status"] for m in ordered) or vals["status"]
-            has_identity = any(m["_row"]["website_status"] == "verified" or m["_row"]["place_id"] for m in members)
+            has_identity = any(_has_identity(m["_row"]) for m in members)
             identity_status = "confirmed" if has_identity else "unverified"
 
             sr_ids = [m["_row"]["id"] for m in members]
@@ -1236,19 +1425,20 @@ def local_search_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int
 def _companies_with_open_reviews(conn: psycopg.Connection, run_id: Any) -> set:
     """Company ids carrying an open review item this run — resolved both via a
     review item's company_ids and via its source_record_id → prep_company_links.
-    These are confirmed-but-not-reviewed and must stay out of the export."""
+    These are confirmed-but-not-reviewed and must stay out of the export. (M5, the
+    retired contact spot-check, is ignored on older runs.)"""
     rows = conn.execute(
         """
         SELECT DISTINCT cl.company_id AS cid
           FROM prep_review_items ri
           JOIN prep_company_links cl
             ON cl.source_record_id = (ri.payload->>'source_record_id')::uuid
-         WHERE ri.run_id=%s AND ri.status='open'
+         WHERE ri.run_id=%s AND ri.status='open' AND ri.queue <> 'M5'
            AND (ri.payload->>'source_record_id') IS NOT NULL
         UNION
         SELECT DISTINCT (jsonb_array_elements_text(ri.company_ids))::uuid AS cid
           FROM prep_review_items ri
-         WHERE ri.run_id=%s AND ri.status='open'
+         WHERE ri.run_id=%s AND ri.status='open' AND ri.queue <> 'M5'
            AND ri.company_ids IS NOT NULL AND jsonb_typeof(ri.company_ids)='array'
         """,
         (run_id, run_id),
@@ -1260,7 +1450,7 @@ def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     """EX / OF-1: write the run's confirmed companies + their contacts to a
     prep_export_batch as companies.csv / contacts.csv text (dev store; a blob
     path replaces the inline text later). Held/in-review companies AND any company
-    carrying an open review item (M1 match, M4 identity/blocked, M5 spot-check)
+    carrying an open review item (M1 match, M4 identity/blocked)
     are excluded until resolved; those stay 'ready' so they surface as needs-review
     and can be exported after the operator resolves them. Returns companies exported."""
     payload = job.get("payload") or {}
@@ -1275,14 +1465,27 @@ def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         (run_id,),
     ).fetchall()
     comps = [c for c in all_comps if c["id"] not in flagged]
+    # The status belongs to the website the company kept, so match on the URL.
+    site_status = {
+        (r["company_id"], r["website"]): r["website_status"]
+        for r in conn.execute(
+            "SELECT l.company_id, s.website, s.website_status FROM prep_company_links l "
+            "JOIN prep_source_records s ON s.id = l.source_record_id "
+            "JOIN prep_companies c ON c.id = l.company_id WHERE c.run_id=%s AND s.website_status IS NOT NULL",
+            (run_id,),
+        ).fetchall()
+    }
     comp_rows: list[dict] = []
     cont_rows: list[dict] = []
     for c in comps:
-        comp_rows.append(export.company_row(dict(c), source=source, owner_email=c.get("owner_email") or ""))
+        comp_rows.append(export.company_row(
+            dict(c), source=source, owner_email=c.get("owner_email") or "",
+            website_status=site_status.get((c["id"], c["website"])) or "",
+        ))
         for k in conn.execute(
             "SELECT * FROM prep_contacts WHERE company_id=%s ORDER BY last_name, first_name", (c["id"],)
         ).fetchall():
-            cont_rows.append(export.contact_row(dict(k), str(c["id"])))
+            cont_rows.append(export.contact_row(dict(k), str(c["id"]), source_tool=source))
 
     companies_csv = export.to_csv(export.COMPANY_COLUMNS, comp_rows)
     contacts_csv = export.to_csv(export.CONTACT_COLUMNS, cont_rows)
@@ -1373,11 +1576,6 @@ def flag_addresses(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 # website-as-source-of-truth for address/phone → contacts → address check
 # (USPS-standardize the chosen address) → assemble (dedupe + priority) → flag
 # addresses that didn't pass the check for manual review → export.
-_LS_STAGES = (local_search_discovery, clean_up, website_discovery, website_crawl,
-              name_check, site_contact, extract_contacts, address_check, assemble_companies,
-              flag_addresses)
-
-
 @register("local_search")
 def local_search(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     """Run the whole local search processor for a run, then export. Sets the run
@@ -1463,7 +1661,7 @@ def vio_ingest(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         )
         conn.execute("DELETE FROM prep_source_records WHERE run_id=%s", (run_id,))
         conn.execute(
-            "DELETE FROM prep_review_items WHERE run_id=%s AND queue IN ('M2','M3')", (run_id,)
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue IN ('M2','M3','M4')", (run_id,)
         )
 
         for c in companies:
@@ -1489,7 +1687,8 @@ def vio_ingest(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 conn.execute(
                     "INSERT INTO prep_contacts (source_record_id, first_name, last_name, title, source, "
                     "is_suggested_decision_maker) VALUES (%s,%s,%s,%s,'source',false)",
-                    (rid, c.get("first_name"), c.get("last_name"), c.get("title")),
+                    (rid, cleanup.person_name(c.get("first_name"), first=True), cleanup.person_name(c.get("last_name")),
+                     cleanup.person_title(c.get("title"))),
                 )
             if c["entity_flag"]:
                 flags[c["entity_flag"]].append(str(rid))
@@ -1509,9 +1708,103 @@ def vio_ingest(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     return inserted
 
 
+@register("flag_unconfirmed")
+def flag_unconfirmed(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """VIO: "confirmed" is earned, not assumed. Open an M4 item for everything
+    still unsettled about a company's listing, website or industry
+    (listing.open_questions). A company built from several registrations is judged
+    on its best one, among those whose website and industry it carries. Idempotent per run. Returns items opened."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    by_company: dict[Any, list] = {}
+    for r in conn.execute(
+        "SELECT c.id AS company_id, c.distributor_id, c.website AS company_website, c.industry AS company_industry, "
+        "s.website, s.industry, s.website_status, "
+        "s.secondary_values FROM prep_companies c JOIN prep_company_links l ON l.company_id = c.id "
+        "JOIN prep_source_records s ON s.id = l.source_record_id "
+        "WHERE c.run_id=%s AND s.label='vio' AND NOT c.excluded_from_cohort ORDER BY s.created_at, s.id",
+        (run_id,),
+    ).fetchall():
+        by_company.setdefault(r["company_id"], []).append(r)
+
+    opened = 0
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue='M4' "
+            "AND payload->>'kind' IN ('listing','website','industry')",
+            (run_id,),
+        )
+        for company_id, members in by_company.items():
+            questions = min(
+                (
+                    listing.open_questions(
+                        _vio_match(m), m["website"], m["website_status"],
+                        (m["secondary_values"] or {}).get("industry") or {},
+                    )
+                    for m in (
+                        [m for m in members
+                         if m["website"] == m["company_website"] and m["industry"] == m["company_industry"]]
+                        or members
+                    )
+                ),
+                key=len,
+            )
+            vio_side = _vio_values(members[0])
+            for q in questions:
+                conn.execute(
+                    "INSERT INTO prep_review_items (run_id, distributor_id, queue, company_ids, payload, status) "
+                    "VALUES (%s,%s,'M4',%s,%s,'open')",
+                    (run_id, members[0]["distributor_id"], json.dumps([str(company_id)]),
+                     json.dumps({**q, "record_name": vio_side.get("name"), "vio": vio_side})),
+                )
+                opened += 1
+    log.info("flag_unconfirmed run=%s items=%s companies=%s", run_id, opened, len(by_company))
+    return opened
+
+
+@register("flag_unknown_industry")
+def flag_unknown_industry(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """Every processor: a company whose industry is blank or not on L2's list is
+    never confirmed. Open an M4 item for each one that doesn't have it yet.
+    Returns items opened."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute("SELECT settings_version_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    _free, industries, _sic = _load_reference(conn, run["settings_version_id"] if run else None)
+    known = {i.lower() for i in industries}
+    opened = 0
+    with conn.transaction():
+        for c in conn.execute(
+            "SELECT id, distributor_id, name, industry FROM prep_companies c WHERE run_id=%s AND NOT excluded_from_cohort "
+            "AND NOT EXISTS (SELECT 1 FROM prep_review_items i WHERE i.run_id=c.run_id AND i.status='open' "
+            "AND i.payload->>'reason'='industry_unknown' AND i.company_ids @> to_jsonb(c.id::text))",
+            (run_id,),
+        ).fetchall():
+            label = (c["industry"] or "").strip()
+            if label and (not known or label.lower() in known):
+                continue
+            conn.execute(
+                "INSERT INTO prep_review_items (run_id, distributor_id, queue, company_ids, payload, status) "
+                "VALUES (%s,%s,'M4',%s,%s,'open')",
+                (run_id, c["distributor_id"], json.dumps([str(c["id"])]),
+                 json.dumps({"kind": "industry", "reason": "industry_unknown", "value": label or None,
+                             "record_name": c["name"]})),
+            )
+            opened += 1
+    log.info("flag_unknown_industry run=%s items=%s", run_id, opened)
+    return opened
+
+
+_LS_STAGES = (local_search_discovery, clean_up, website_discovery, website_crawl,
+              name_check, site_contact, extract_contacts, address_check, assemble_companies,
+              flag_addresses, flag_unknown_industry)
+
+
+# Best source first: find the Google listing by name, read its website, then fill
+# the record from the website, Google and the registration, in that order.
 _VIO_STAGES = (vio_ingest, clean_up, places_lookup, website_discovery, website_crawl,
-               name_check, site_contact, extract_contacts, address_check, assemble_companies,
-               flag_addresses)
+               name_check, vio_profile, site_contact, vio_contact_phone, extract_contacts, address_check,
+               assemble_companies, flag_addresses, flag_unconfirmed, flag_unknown_industry)
 
 
 @register("vio")
@@ -1797,7 +2090,7 @@ def client_field_values(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 # dedupe + priority → provenance → export.
 _CLIENT_STAGES = (clean_up, client_prepare, client_places, website_discovery, website_crawl, name_check,
                   client_site_fill, extract_contacts, address_check, assemble_companies, client_field_values,
-                  flag_addresses)
+                  flag_addresses, flag_unknown_industry)
 
 
 @register("client")

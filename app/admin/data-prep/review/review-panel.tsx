@@ -5,8 +5,8 @@ import { createContext, useContext, useEffect, useRef, useState, useTransition, 
 import { listIndustriesAction } from "@/lib/prep/actions";
 import { fmtRunTime, runStatusTag, RunsTable } from "../runs-table";
 import {
-  commitSpotCheckAction,
-  ensureContactSpotCheckAction,
+  commitCompanyReviewAction,
+  openRunForReviewAction,
   listReviewItemsAction,
   getRunSummaryAction,
   resolveCompanyIssuesAction,
@@ -119,7 +119,7 @@ const ENTITY_LABELS: Record<string, string> = {
 
 const QUEUE_LABELS: Record<string, string> = {
   M1: "Match review", M2: "List confirmations", M3: "VIO entity check",
-  M4: "Identity & name", M5: "Contact spot-check", M6: "Preview errors",
+  M4: "Identity & name", M6: "Preview errors",
 };
 
 // A friendlier "type" than the raw queue — M4 splits into three real cases.
@@ -130,20 +130,42 @@ function itemType(it: ReviewItem): string {
     if (kind === "site_blocked") return "site_blocked";
     if (kind === "site_location") return "site_location";
     if (kind === "address_check") return "address";
+    if (kind === "listing" || kind === "website" || kind === "industry") return kind;
     return "identity";
   }
-  if (it.queue === "M5") return "contact";
   return it.queue;
 }
 const TYPE_LABELS: Record<string, string> = {
   duplicate: "Possible duplicate",
   site_blocked: "Website blocked",
-  site_location: "Address differs (site vs Google)",
+  site_location: "Website address needs checking",
+  listing: "Google listing not confirmed",
+  website: "Website missing or doesn't match",
+  industry: "Industry needs checking",
   address: "Address not verified",
   identity: "Name / identity",
-  contact: "Contact spot-check",
   M2: "List confirmations", M3: "VIO entity check", M6: "Preview errors",
 };
+// Older VIO items hold the registration under `google` and don't say so; newer
+// ones carry compared_with.
+function comparedLabel(p: Payload, tool?: string): string {
+  return (p.compared_with ?? (tool === "vio" ? "vio" : "google")) === "vio" ? "VIO registration" : "Google listing";
+}
+const LISTING_TITLES: Record<string, string> = {
+  no_listing: "No Google listing under this name — look the company up",
+  name_only: "Google listing has the same name, but nothing else matches — is it this company?",
+  close_name: "Google listing has a similar name — is it this company?",
+  several_listings: "Several Google listings share this name — is this the right one?",
+  different_trade: "Google lists this as a different kind of business — is it this company?",
+  closed: "Google says this business is permanently closed",
+};
+const WEBSITE_TITLES: Record<string, string> = {
+  site_rejected: "The website is under a different name",
+  site_unreachable: "The website didn't load — check it or find the right one",
+  social_only: "Only a social media page, no website of its own",
+  no_website: "No website, and only the name and area match its Google listing",
+};
+const SUPPORT_LABELS: Record<string, string> = { phone: "phone", street: "street address", zip: "ZIP", city: "city" };
 const REASON_CODES = ["confirmed_match", "not_a_match", "keep_separate", "corrected", "excluded", "verified"];
 const COMPANY_FIELDS: [ReviewCompanyField, string][] = [
   ["name", "Company name"], ["address", "Street"], ["city", "City"],
@@ -168,9 +190,15 @@ function itemTitle(it: ReviewItem): string {
     if (reason === "missing") return "No street address — look it up and add it";
     return "Address wasn't verified — look it up and confirm it";
   }
+  if (kind === "listing") return LISTING_TITLES[reason ?? ""] ?? "Google listing needs confirming";
+  if (kind === "website") return WEBSITE_TITLES[reason ?? ""] ?? "Website needs checking";
+  if (kind === "industry") {
+    if (reason === "industry_unknown") return "Industry unknown — pick one below";
+    if (reason === "industry_unsupported") return "Only the VIO record gives this industry — check what the company does";
+    return "Doesn't look like the industry you asked for";
+  }
   if (it.queue === "M1") return "Possible duplicate — two records may be the same company";
   if (it.queue === "M4") return "Business name / identity needs confirming";
-  if (it.queue === "M5") return "Contact spot-check";
   return QUEUE_LABELS[it.queue] ?? it.queue;
 }
 
@@ -188,14 +216,54 @@ function fmtAddr(a: unknown): string {
 const detailLabel: React.CSSProperties = { fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4, color: "var(--neutral-600)" };
 const contactsHeading: React.CSSProperties = { fontSize: 13, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.6, color: "var(--accent-700, #4338ca)", borderBottom: "2px solid var(--accent-200, #c7d2fe)", paddingBottom: 3, marginTop: 2 };
 
-function ItemDetails({ payload }: { payload: unknown }) {
+function CompareBox({ label, main, sub, tint }: { label: string; main: string; sub?: string; tint?: boolean }) {
+  return (
+    <div style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 8, background: tint ? "var(--accent-100, #eef2ff)" : "var(--neutral-100, #f5f5f4)" }}>
+      <div style={detailLabel}>{label}</div>
+      <div style={{ fontSize: 13 }}>{main}</div>
+      {sub && <div style={{ fontSize: 13, color: "var(--neutral-700)", overflowWrap: "anywhere" }}>{sub}</div>}
+    </div>
+  );
+}
+
+function ItemDetails({ payload, tool }: { payload: unknown; tool?: string }) {
   const p = (payload ?? {}) as Payload;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  if (p.kind === "listing") {
+    const vio = (p.vio ?? {}) as Payload;
+    const g = p.listing as Payload | null;
+    const support = ((p.support as string[] | undefined) ?? []).map((x) => SUPPORT_LABELS[x] ?? x);
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <CompareBox label="VIO registration" main={text(vio.name) || "—"} sub={fmtAddr(vio)} />
+          {g && <CompareBox tint label={p.filled ? "Google listing (used below)" : p.reason === "no_listing" ? "Google's closest result (different name, not used)" : "Google suggested (not used)"} main={text(g.name) || "—"} sub={[fmtAddr(g), text(g.website)].filter(Boolean).join(" · ")} />}
+        </div>
+        {g && <div style={{ fontSize: 13 }}><span style={detailLabel}>Also matches:</span> {support.join(", ") || (p.reason === "no_listing" ? "nothing" : "nothing besides the name")}</div>}
+      </div>
+    );
+  }
+  if (p.kind === "industry" && !p.vio) {
+    return <div style={{ fontSize: 13 }}><span style={detailLabel}>On the record:</span> {text(p.value) ? `${text(p.value)} (not on our industry list)` : "nothing"}</div>;
+  }
+  if (p.kind === "industry") {
+    const from = p.source === "website" ? "Website says" : p.source === "google" ? "Google says" : "VIO says";
+    return (
+      <div style={{ fontSize: 13 }}>
+        <span style={detailLabel}>{from}:</span> {text(p.value) || "nothing we recognize"}
+        {" · "}<span style={detailLabel}>VIO registration:</span> {text(((p.vio ?? {}) as Payload).industry) || "—"}
+      </div>
+    );
+  }
+  if (p.kind === "website") {
+    return text(p.root_domain) ? <div style={{ fontSize: 13, overflowWrap: "anywhere" }}><span style={detailLabel}>Website:</span> {text(p.root_domain)}</div> : null;
+  }
   // Site-location: show Google listing vs the website value side by side.
   if (p.google && p.chosen) {
     return (
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 8, background: "var(--neutral-100, #f5f5f4)" }}>
-          <div style={detailLabel}>Google listing</div>
+          <div style={detailLabel}>{comparedLabel(p, tool)}</div>
           <div style={{ fontSize: 13 }}>{fmtAddr(p.google)}</div>
         </div>
         <div style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 8, background: "var(--accent-100, #eef2ff)" }}>
@@ -232,14 +300,14 @@ function InlineField({ value, onChange, placeholder, style }: { value: string; o
 interface DraftContact { id: string | null; firstName: string; lastName: string; title: string; dm: boolean; key: string }
 
 // One card per company for the per-company queues (M4 identity / website /
-// location / address, M5 contact spot-check). The company's fields and contacts
+// location / address). The company's fields and contacts
 // appear once, inline-editable; above them, a checklist of every open issue on
 // that company, each with its own detail (Google-vs-website compare with
 // quick-fill, names found on the site, a Maps lookup...). Issues flagged on
 // different registrations of the same company land on the same card. Resolve
 // commits the edits and closes every listed issue; Exclude holds the company
 // back; Skip defers them all. Reason code sits left of Resolve.
-function CompanyReviewCard({ items, onReload }: { items: ReviewItem[]; onReload: () => void }) {
+function CompanyReviewCard({ items, onReload, tool }: { items: ReviewItem[]; onReload: () => void; tool?: string }) {
   const item = items[0];
   const c = item.company;
   const link = items.find((x) => x.link)?.link ?? null;
@@ -252,6 +320,7 @@ function CompanyReviewCard({ items, onReload }: { items: ReviewItem[]; onReload:
     item.contacts.map((k, i) => ({ id: k.id, firstName: k.firstName ?? "", lastName: k.lastName ?? "", title: k.title ?? "", dm: k.isSuggestedDecisionMaker, key: k.id ?? `init-${i}` })),
   );
   const [removed, setRemoved] = useState<string[]>([]);
+  const [listing, setListing] = useState<{ itemId: string; use: "google" | "vio" } | null>(null);
   const [reason, setReason] = useState("");
   const [err, setErr] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -265,6 +334,23 @@ function CompanyReviewCard({ items, onReload }: { items: ReviewItem[]; onReload:
     const addr = [o.street, o.unit].filter(Boolean).join(" ");
     setCo((prev) => ({ ...prev, address: addr || prev.address, city: o.city ?? prev.city, state: o.state ?? prev.state, zip5: o.zip5 ?? prev.zip5, phone: o.phone ?? prev.phone }));
   }
+  // Take the whole company from one side of a flagged Google listing. Choosing VIO
+  // also drops the listing's website; Resolve attaches or removes its Place ID.
+  function pickListing(it: ReviewItem, use: "google" | "vio") {
+    const p = (it.payload ?? {}) as Payload;
+    const src = ((use === "google" ? p.listing : p.vio) ?? {}) as Record<string, string | null>;
+    const hasStreet = Boolean(src.street);
+    setListing({ itemId: it.id, use });
+    setCo((prev) => ({
+      ...prev,
+      name: src.name || prev.name,
+      website: use === "google" ? src.website || "" : "",
+      phone: src.phone || (use === "vio" ? "" : prev.phone),
+      ...(hasStreet || use === "vio"
+        ? { address: [src.street, src.unit].filter(Boolean).join(" "), city: src.city ?? "", state: src.state ?? "", zip5: src.zip5 ?? "" }
+        : {}),
+    }));
+  }
   const patch = (key: string, p: Partial<DraftContact>) => setContacts((cur) => cur.map((x) => (x.key === key ? { ...x, ...p } : x)));
   function removeRow(x: DraftContact) {
     if (x.id) setRemoved((r) => [...r, x.id!]);
@@ -275,17 +361,21 @@ function CompanyReviewCard({ items, onReload }: { items: ReviewItem[]; onReload:
   function run(fn: () => Promise<{ ok: true } | { error: string }>) {
     start(async () => {
       const r = await fn();
-      if ("error" in r) { setMsg(`Couldn't save: ${r.error}`); return; }
+      if ("error" in r) {
+        setMsg(r.error === "industry_required" ? "Pick an industry before resolving, or exclude the company." : `Couldn't save: ${r.error}`);
+        return;
+      }
       setMsg(null); onReload();
     });
   }
   function resolve() {
     if (!reason) { setErr(true); return; }
-    run(() => commitSpotCheckAction(ids, {
+    run(() => commitCompanyReviewAction(ids, {
       companyId: c?.id ?? null,
       company: co,
       contacts: contacts.map((x) => ({ id: x.id ?? undefined, firstName: x.firstName, lastName: x.lastName, title: x.title, isSuggestedDecisionMaker: x.dm })),
       removedContactIds: removed,
+      listing: listing ?? undefined,
     }, reason));
   }
 
@@ -317,21 +407,31 @@ function CompanyReviewCard({ items, onReload }: { items: ReviewItem[]; onReload:
               <div style={{ fontSize: 13, fontWeight: 600, color: "var(--warning-800, #92400e)", display: "flex", gap: 6 }}>
                 <span aria-hidden>☐</span>
                 <span>
-                  {it.queue === "M5" ? "Contact spot-check — confirm the contacts below" : itemTitle(it)}
+                  {itemTitle(it)}
                   {showRegs && regs.length > 0 && (
                     <span style={{ fontWeight: 400, color: "var(--neutral-700)" }}> · registered as {regs.join(" and ")}</span>
                   )}
                 </span>
               </div>
-              {it.queue === "M4" && <ItemDetails payload={it.payload} />}
+              {it.queue === "M4" && <ItemDetails payload={it.payload} tool={tool} />}
+              {p.kind === "listing" && Boolean(p.listing) && (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
+                  <button className="btn" style={{ fontSize: 12 }} onClick={() => pickListing(it, "google")} disabled={pending} aria-pressed={listing?.use === "google"}>
+                    {listing?.use === "google" ? "✓ " : ""}Same company: use Google
+                  </button>
+                  <button className="btn" style={{ fontSize: 12 }} onClick={() => pickListing(it, "vio")} disabled={pending} aria-pressed={listing?.use === "vio"}>
+                    {listing?.use === "vio" ? "✓ " : ""}Not this company: use VIO
+                  </button>
+                </div>
+              )}
               {hasCompare && (
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
                   <span style={detailLabel}>Fill from:</span>
-                  <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.google)} disabled={pending}>Google listing</button>
+                  <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.google)} disabled={pending}>{comparedLabel(p, tool)}</button>
                   <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(p.chosen)} disabled={pending}>Website</button>
                 </div>
               )}
-              {p.kind === "address_check" && (
+              {(p.kind === "address_check" || p.kind === "listing" || p.kind === "website") && (
                 <a
                   href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([co.name, co.address, co.city, co.state, co.zip5].filter(Boolean).join(", "))}`}
                   target="_blank"
@@ -469,7 +569,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     if (isProcessing(r)) return;
     const id = r.id;
     start(async () => {
-      await ensureContactSpotCheckAction(id); // M5: top 10% by priority with contacts
+      await openRunForReviewAction(id); // opens a card for each unknown industry
       setItems(reviewable(await listReviewItemsAction(id)));
       await refreshRun(id); // status may have changed
     });
@@ -545,8 +645,8 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
     const t = itemType(it); acc[t] = (acc[t] ?? 0) + 1; return acc;
   }, {});
   const shown = typeFilter ? items.filter((it) => itemType(it) === typeFilter) : items;
-  // M4/M5 issues are grouped into one card per company; everything else stays by queue.
-  const perCompany = (it: ReviewItem) => (it.queue === "M4" || it.queue === "M5") && Boolean(it.company);
+  // M4 issues are grouped into one card per company; everything else stays by queue.
+  const perCompany = (it: ReviewItem) => it.queue === "M4" && Boolean(it.company);
   const companyGroups: ReviewItem[][] = [];
   {
     const at = new Map<string, number>();
@@ -656,7 +756,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
             </span>
           </h3>
           {companyGroups.map((g) => (
-            <CompanyReviewCard key={`${g[0].company!.id}:${g.map((x) => x.id).join(",")}`} items={g} onReload={reloadItems} />
+            <CompanyReviewCard key={`${g[0].company!.id}:${g.map((x) => x.id).join(",")}`} items={g} onReload={reloadItems} tool={run?.tool} />
           ))}
         </section>
       )}
@@ -729,9 +829,9 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
               );
             }
 
-            if (it.queue === "M5" || it.queue === "M4") {
-              // An M4/M5 issue whose company isn't built (yet) — show it on its own.
-              return <CompanyReviewCard key={it.id} items={[it]} onReload={reloadItems} />;
+            if (it.queue === "M4") {
+              // An M4 issue whose company isn't built (yet) — show it on its own.
+              return <CompanyReviewCard key={it.id} items={[it]} onReload={reloadItems} tool={run?.tool} />;
             }
             return (
             <div key={it.id} style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", border: "1px solid var(--divider)", borderRadius: 10 }}>
@@ -750,7 +850,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
                   </div>
                 ) : null;
               })()}
-              <ItemDetails payload={it.payload} />
+              <ItemDetails payload={it.payload} tool={run?.tool} />
 
               {it.contacts.length > 0 ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "8px 10px", borderRadius: 8, background: "var(--neutral-100, #f5f5f4)" }}>
@@ -792,7 +892,7 @@ export function ReviewPanel({ distributors, tool }: { distributors: Distributor[
                         {Boolean(p.google) && Boolean(p.chosen) && (
                           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
                             <span style={detailLabel}>Fill from:</span>
-                            <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(cid, p.google)} disabled={pending}>Google listing</button>
+                            <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(cid, p.google)} disabled={pending}>{comparedLabel(p, run?.tool)}</button>
                             <button className="btn" style={{ fontSize: 12 }} onClick={() => fillFrom(cid, p.chosen)} disabled={pending}>Website</button>
                           </div>
                         )}

@@ -44,8 +44,7 @@ export PREP_WEBSITE_RENDERER=playwright  # playwright | stub (JS-heavy sites)
    contacts, checks addresses, assembles companies, and writes an export batch.
 3. **Data prep → Export** shows the run dashboard (records by state, open review
    items, search coverage, stage timings). **Data prep → Review** has the queues.
-4. Work the review items (M1 possible-duplicates, M4 identity/name, M5 contact
-   spot-check). Then preview + **export** the ready records → `companies.csv` +
+4. Work the review items (M1 possible-duplicates, M4 identity/name). Then preview + **export** the ready records → `companies.csv` +
    `contacts.csv`.
 5. Upload the file through the **platform importer preview**. The exit bar is
    **zero preview errors**.

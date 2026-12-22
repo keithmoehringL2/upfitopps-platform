@@ -57,6 +57,9 @@ contact = {
 }
 crow = ex.contact_row(contact, "c-123")
 check("contact company_ref", crow["company_ref"], "c-123")
+check("contact unreviewed is possible", crow["is_possible_contact"], "true")
+check("client list contact is not", ex.contact_row({**contact, "source": "source"}, "c", "client")["is_possible_contact"], "false")
+check("VIO contact is", ex.contact_row({**contact, "source": "source"}, "c", "vio")["is_possible_contact"], "true")
 check("contact dm bool->str", crow["is_suggested_decision_maker"], "true")
 
 # CSV round-trips with the right header + values

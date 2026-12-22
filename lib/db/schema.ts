@@ -367,6 +367,9 @@ export const contact = pgTable(
     isDecisionMaker: boolean("is_decision_maker").notNull().default(false),
     // Optional free-text; also preserves the old decision-maker's notes on migration.
     notes: text("notes"),
+    // Who vouches for this contact: the user who added, edited or confirmed it, or
+    // who imported it after it was reviewed. Null = imported and not checked by
+    // anyone, shown as "Possible contact"; only those are changed by a re-import.
     createdByUserId: uuid("created_by_user_id").references(() => user.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

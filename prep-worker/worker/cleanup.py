@@ -59,6 +59,46 @@ def normalize_name(raw: Optional[str]) -> str:
     return titlecase_name(s)
 
 
+# ── people ───────────────────────────────────────────────────────────────────
+_GENERATIONS = {"II", "III", "IV"}
+_TITLE_ACRONYMS = {"CEO", "CFO", "COO", "CTO", "CIO", "VP", "SVP", "EVP", "AVP", "GM", "HR", "IT", "LLC"}
+_TITLE_SMALL = {"of", "and", "the", "for"}
+
+
+def person_name(raw: Optional[str], first: bool = False) -> str:
+    """Proper case for a person's name typed in capitals: MCDONALD -> McDonald,
+    O'BRIEN -> O'Brien, ESCOBAR-SMITH -> Escobar-Smith. A first name that is
+    really initials stays in capitals (AJ, JD). MAC names aren't split (MACIAS).
+    A name that already has lowercase letters is left as typed."""
+    s = collapse_ws(raw or "")
+    if s != s.upper():
+        return s
+
+    def part(w: str) -> str:
+        if w in _GENERATIONS:
+            return w
+        if first and len(w) == 2 and w.isalpha() and (w[1] == "J" or not set(w) & set("AEIOUY")):
+            return w
+        t = w.capitalize()
+        t = re.sub(r"^Mc([a-z]{2,})", lambda m: "Mc" + m[1].capitalize(), t)
+        return re.sub(r"^([OD]['’])([a-z])", lambda m: m[1] + m[2].upper(), t)
+
+    return "".join(part(w) if w[:1].isalpha() else w for w in re.split(r"([ \-])", s))
+
+
+def person_title(raw: Optional[str]) -> str:
+    """Proper case for a job title typed in capitals: CHIEF EXECUTIVE OFFICER ->
+    Chief Executive Officer, PRESIDENT/CEO -> President/CEO."""
+    s = collapse_ws(raw or "")
+    if s != s.upper():
+        return s
+    out = []
+    for i, w in enumerate(re.split(r"([ /\-])", s)):
+        low = w.lower()
+        out.append(w if w in _TITLE_ACRONYMS else low if i and low in _TITLE_SMALL else w.capitalize())
+    return "".join(out)
+
+
 # ── addresses ────────────────────────────────────────────────────────────────
 _DIRECTIONALS = {"N", "S", "E", "W", "NE", "NW", "SE", "SW"}
 

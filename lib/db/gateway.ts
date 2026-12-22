@@ -1464,8 +1464,9 @@ export const data = {
       }
 
       // ── Contacts: attach to their company, with re-import protection ───────
-      // Import-origin contacts carry createdByUserId = null; a rep-entered contact
-      // (createdByUserId set) is never modified. Match by email, else by name.
+      // A possible contact (not reviewed in data prep) has createdByUserId = null; a
+      // reviewed one carries the importing user. A contact someone entered or
+      // confirmed (createdByUserId set) is never modified. Match by email, else by name.
       if (cdry) {
         contactSkipped += cdry.errors.length; // bad rows (missing name / unlinked)
         const existingIdSet = new Set(dctx.existing.map((e) => e.id));
@@ -1494,15 +1495,15 @@ export const data = {
           const sibs = siblingsByCompany.get(target) ?? [];
           const match = sibs.find((s) => contactKey(s.email, s.firstName, s.lastName) === key);
           if (match) {
-            if (match.createdByUserId != null) { contactSkipped++; continue; } // protect rep-entered
-            const before = { firstName: match.firstName, lastName: match.lastName, email: match.email };
-            await tx.update(contact).set({ firstName: c.firstName, lastName: c.lastName, email: c.email, phone: c.phone, title: c.title, isDecisionMaker: false, notes: contactNotes(c), updatedAt: new Date() }).where(eq(contact.id, match.id));
+            if (match.createdByUserId != null) { contactSkipped++; continue; } // protect entered / confirmed
+            const before = { firstName: match.firstName, lastName: match.lastName, email: match.email, createdByUserId: null };
+            await tx.update(contact).set({ firstName: c.firstName, lastName: c.lastName, email: c.email, phone: c.phone, title: c.title, isDecisionMaker: false, notes: contactNotes(c), createdByUserId: c.isPossible ? null : ctx.userId, updatedAt: new Date() }).where(eq(contact.id, match.id));
             changeRows.push({ importBatchId: batch.id, companyId: target, contactId: match.id, wasInsert: false, before: before as never });
             contactUpdated++;
           } else {
             const [ins] = await tx
               .insert(contact)
-              .values({ distributorId, companyId: target, firstName: c.firstName, lastName: c.lastName, email: c.email, phone: c.phone, title: c.title, isDecisionMaker: false, notes: contactNotes(c), createdByUserId: null })
+              .values({ distributorId, companyId: target, firstName: c.firstName, lastName: c.lastName, email: c.email, phone: c.phone, title: c.title, isDecisionMaker: false, notes: contactNotes(c), createdByUserId: c.isPossible ? null : ctx.userId })
               .returning({ id: contact.id });
             changeRows.push({ importBatchId: batch.id, companyId: target, contactId: ins.id, wasInsert: true, before: null });
             sibs.push({ id: ins.id, firstName: c.firstName, lastName: c.lastName, email: c.email, createdByUserId: null });
@@ -2246,7 +2247,8 @@ export const data = {
     return rows[0] ?? null;
   },
 
-  /** Contacts for a company in scope — decision-makers first, then newest. */
+  /** Contacts for a company in scope — decision-makers first, then confirmed
+   *  before possible contacts, then newest. */
   async listContacts(ctx: AuthContext, companyId: string) {
     const target = await this.getCompanyInDistributor(ctx, companyId);
     if (!target) throw new NotFoundError("Company not found in scope");
@@ -2255,7 +2257,7 @@ export const data = {
       .select()
       .from(contact)
       .where(eq(contact.companyId, companyId))
-      .orderBy(desc(contact.isDecisionMaker), desc(contact.createdAt));
+      .orderBy(desc(contact.isDecisionMaker), sql`(${contact.createdByUserId} is null)`, desc(contact.createdAt));
   },
 
   async addContact(
@@ -2293,7 +2295,8 @@ export const data = {
     const existing = await this.getContactInScope(ctx, contactId);
     if (!existing) throw new NotFoundError("Contact not found in scope");
     if (fields.firstName !== undefined && !fields.firstName.trim()) throw new ForbiddenError("A first name is required");
-    const set: Partial<typeof contact.$inferInsert> = { updatedAt: new Date() };
+    // Whoever edits a possible contact is vouching for it.
+    const set: Partial<typeof contact.$inferInsert> = { updatedAt: new Date(), createdByUserId: existing.createdByUserId ?? ctx.userId };
     if (fields.firstName !== undefined) set.firstName = fields.firstName.trim();
     if (fields.lastName !== undefined) set.lastName = fields.lastName.trim() || null;
     if (fields.email !== undefined) set.email = fields.email.trim() || null;
@@ -2309,7 +2312,16 @@ export const data = {
     const existing = await this.getContactInScope(ctx, contactId);
     if (!existing) throw new NotFoundError("Contact not found in scope");
     const db = getDb();
-    await db.update(contact).set({ isDecisionMaker, updatedAt: new Date() }).where(eq(contact.id, contactId));
+    await db.update(contact).set({ isDecisionMaker, createdByUserId: existing.createdByUserId ?? ctx.userId, updatedAt: new Date() }).where(eq(contact.id, contactId));
+  },
+
+  /** Someone confirms a possible contact really works at the company. */
+  async confirmContact(ctx: AuthContext, contactId: string) {
+    const existing = await this.getContactInScope(ctx, contactId);
+    if (!existing) throw new NotFoundError("Contact not found in scope");
+    if (existing.createdByUserId) return;
+    const db = getDb();
+    await db.update(contact).set({ createdByUserId: ctx.userId, updatedAt: new Date() }).where(eq(contact.id, contactId));
   },
 
   async removeContact(ctx: AuthContext, contactId: string) {
@@ -2503,17 +2515,17 @@ export const data = {
       }
 
       // Same email on this company → update that contact rather than duplicate it.
-      let match: { id: string } | undefined;
+      let match: { id: string; createdByUserId: string | null } | undefined;
       if (contactValues.email) {
         [match] = await tx
-          .select({ id: contact.id })
+          .select({ id: contact.id, createdByUserId: contact.createdByUserId })
           .from(contact)
           .where(and(eq(contact.companyId, companyId), sql`lower(${contact.email}) = ${contactValues.email.toLowerCase()}`))
           .limit(1);
       }
       let contactId: string;
       if (match) {
-        const set: Partial<typeof contact.$inferInsert> = { firstName, updatedAt: new Date() };
+        const set: Partial<typeof contact.$inferInsert> = { firstName, createdByUserId: match.createdByUserId ?? ctx.userId, updatedAt: new Date() };
         if (contactValues.lastName) set.lastName = contactValues.lastName;
         if (contactValues.title) set.title = contactValues.title;
         if (contactValues.phone) set.phone = contactValues.phone;

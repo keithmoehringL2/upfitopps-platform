@@ -20,6 +20,7 @@
     },
     "current_status": { "type": ["string", "null"], "enum": ["current", "historical", "unclear", null, ""] },
     "is_suggested_decision_maker": { "type": ["boolean", "null"], "description": "Suggestion only; never the confirmed primary DM." },
+    "is_possible_contact": { "type": ["boolean", "null"], "description": "true = found by the pipeline and not checked by a person. Only an explicit false imports as a confirmed contact." },
     "source": { "type": ["string", "null"], "enum": ["source_data", "website", null, ""] },
     "evidence_url": { "type": ["string", "null"] }
   }

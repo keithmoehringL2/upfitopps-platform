@@ -21,6 +21,17 @@ def check(name, got, want):
         print(f"FAIL: {name}\n   got:  {got!r}\n   want: {want!r}")
 
 
+# people
+for raw, want in {"MCDONALD": "McDonald", "O'BRIEN": "O'Brien", "ESCOBAR-SMITH": "Escobar-Smith", "DE LA ROSA": "De La Rosa",
+                  "MACIAS": "Macias", "ST CLAIR": "St Clair", "SMITH JR": "Smith Jr", "SMITH III": "Smith III", "GARCIA V": "Garcia V",
+                  "NG": "Ng", "deVries": "deVries", "": ""}.items():
+    check(f"last name {raw}", c.person_name(raw), want)
+for raw, want in {"WILLIAM": "William", "AJ": "AJ", "JD": "JD", "AL": "Al", "TY": "Ty", "D": "D", "Sam": "Sam"}.items():
+    check(f"first name {raw}", c.person_name(raw, first=True), want)
+for raw, want in {"CHIEF EXECUTIVE OFFICER": "Chief Executive Officer", "PRESIDENT/CEO": "President/CEO", "VICE-PRESIDENT": "Vice-President",
+                  "BOARD OF DIRECTORS": "Board of Directors", "CEO": "CEO", "Owner": "Owner"}.items():
+    check(f"title {raw}", c.person_title(raw), want)
+
 # names
 check("name trim+title", c.normalize_name("  acme  PLUMBING  "), "Acme Plumbing")
 check("name legal suffix", c.normalize_name("Acme Plumbing, LLC"), "Acme Plumbing")

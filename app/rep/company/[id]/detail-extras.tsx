@@ -6,6 +6,7 @@ import {
   addContactAction,
   updateContactAction,
   removeContactAction,
+  confirmContactAction,
   setContactDecisionMakerAction,
   saveCompanyNotesAction,
   updateCompanyDetailsAction,
@@ -37,6 +38,7 @@ export interface ContactRow {
   title: string | null;
   isDecisionMaker: boolean;
   notes: string | null;
+  createdByUserId: string | null; // null = a possible contact: imported, not confirmed by anyone
 }
 
 const H3: React.CSSProperties = {
@@ -528,6 +530,13 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
       else { showToast(contact.isDecisionMaker ? "Removed decision-maker flag." : "Marked as decision-maker."); router.refresh(); }
     });
   }
+  function confirm() {
+    start(async () => {
+      const res = await confirmContactAction(contact.id, companyId);
+      if (res.error) showToast(res.error);
+      else { showToast("Contact confirmed."); router.refresh(); }
+    });
+  }
   function remove() {
     start(async () => {
       const res = await removeContactAction(contact.id, companyId);
@@ -604,6 +613,18 @@ function ContactCard({ companyId, contact }: { companyId: string; contact: Conta
           )}
         </div>
       </div>
+
+      {/* Imported and not checked by anyone: may not work here */}
+      {!contact.createdByUserId && (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: -4 }}>
+          <span className="tag" title="Found in our data or on the company's website. Not confirmed yet." style={{ fontSize: 12, padding: "3px 8px", background: "transparent", color: "var(--neutral-800)", border: "1px dashed var(--neutral-700)" }}>
+            Possible contact
+          </span>
+          <button type="button" disabled={pending} onClick={confirm} className="btn btn-ghost" aria-label={`Confirm ${fullName} is a contact here`} style={{ minHeight: 36, padding: "4px 8px", fontSize: 14 }}>
+            <i className="ph-duotone ph-check-circle" /><span>Confirm</span>
+          </button>
+        </div>
+      )}
 
       {/* Email, phone and the Decision Maker checkbox on one line (wraps on narrow screens) */}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 16, rowGap: 3, fontSize: 14, marginTop: -4 }}>

@@ -140,6 +140,21 @@ eq("no in-state google street -> keep site but flag", (_k2["source"], _k2["flag"
       (sc.SRC_WEBSITE_NEAREST, True, sc.REASON_OUT_OF_REGION))
 eq("google decision untouched", sc.keep_in_region({"chosen": _g, "source": sc.SRC_GOOGLE, "flag": False, "reason": "x"}, _g, {"KS"})["reason"], "x")
 
+# --- addresses move whole: a site's bare city never joins the listing's street
+_b = sc.decide_site_contact(ANCHOR, {"locations_on_site": True, "match_found": True,
+     "matched": {"city": "College Station", "state": "TX", "phone": "979-555-1000"}})
+eq("bare city ignored", (_b["chosen"]["street"], _b["chosen"]["city"], _b["chosen"]["phone"], _b["flag"]),
+   ("123 Google St", "North Olmsted", "979-555-1000", False))
+_c = sc.decide_site_contact(ANCHOR, {"locations_on_site": True, "match_found": True,
+     "matched": {"street": "8 New Rd", "city": "North Olmsted", "state": "OH"}})
+eq("new street doesn't borrow the old ZIP", (_c["chosen"]["street"], _c["chosen"]["zip5"]), ("8 New Rd", ""))
+_e = sc.decide_site_contact(ANCHOR, {"locations_on_site": True, "match_found": True,
+     "matched": {"street": "123 Google Street", "city": "North Olmsted"}})
+_p = sc.decide_site_contact(ANCHOR, {"locations_on_site": True, "match_found": True,
+     "matched": {"street": "P.O. Box 20084", "city": "North Olmsted", "zip5": "44070"}})
+eq("PO box doesn't replace a street", _p["chosen"]["street"], "123 Google St")
+eq("same street keeps its ZIP", _e["chosen"]["zip5"], "44070")
+
 print(f"\ntest_sitecontact: {_passed} passed, {_failed} failed")
 if _failed:
     raise SystemExit(1)

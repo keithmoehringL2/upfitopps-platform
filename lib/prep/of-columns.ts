@@ -26,7 +26,7 @@ export type ExportVariant = "client" | "audit";
 
 export const CONTACT_COLUMNS = [
   "company_ref", "company_id", "first_name", "last_name", "title", "email", "phone",
-  "role_category", "current_status", "is_suggested_decision_maker", "source", "evidence_url",
+  "role_category", "current_status", "is_suggested_decision_maker", "is_possible_contact", "source", "evidence_url",
 ] as const;
 
 export type CsvRow = Record<string, string>;
@@ -84,8 +84,9 @@ export function companyToRow(
   };
 }
 
-/** A prep contact row → OF-1 contacts row, linked to its company by company_ref. */
-export function contactToRow(k: Record<string, unknown>, companyRef: string): CsvRow {
+/** A prep contact row → OF-1 contacts row, linked to its company by company_ref.
+ * `possible`: nobody has checked that this person is a contact there. */
+export function contactToRow(k: Record<string, unknown>, companyRef: string, possible: boolean): CsvRow {
   return {
     company_ref: s(companyRef),
     company_id: "",
@@ -97,6 +98,7 @@ export function contactToRow(k: Record<string, unknown>, companyRef: string): Cs
     role_category: s(k.roleCategory ?? k.role_category),
     current_status: s(k.currentStatus ?? k.current_status),
     is_suggested_decision_maker: s(Boolean(k.isSuggestedDecisionMaker ?? k.is_suggested_decision_maker)),
+    is_possible_contact: s(possible),
     // OF: source_data | website ("source" is the DB value for file contacts).
     source: k.source === "source" ? "source_data" : s(k.source ?? "website"),
     evidence_url: s(k.evidenceUrl ?? k.evidence_url),

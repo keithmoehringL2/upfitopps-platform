@@ -216,6 +216,19 @@ export async function setContactDecisionMakerAction(contactId: string, companyId
   }
 }
 
+export async function confirmContactAction(contactId: string, companyId: string): Promise<RepResult> {
+  const ctx = await getAuthContext();
+  if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };
+  try {
+    await data.confirmContact(ctx, contactId);
+    revalidatePath(`/rep/company/${companyId}`);
+    revalidatePath(`/manager/companies/${companyId}`);
+    return { ok: true };
+  } catch {
+    return { error: "Could not confirm the contact." };
+  }
+}
+
 export async function removeContactAction(contactId: string, companyId: string): Promise<RepResult> {
   const ctx = await getAuthContext();
   if (!ctx || !canWorkCompanies(ctx)) return { error: "You are not signed in." };

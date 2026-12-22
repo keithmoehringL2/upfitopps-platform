@@ -14,14 +14,17 @@ Operator decisions (2026-12-11):
   flag only when the CITY differs ("flag only if different city").
 - The site lists no address/phone at all -> keep the Google values, no flag.
 
-Field-by-field: a chosen site location fills a field only when it has a value;
-otherwise the Google value is kept (so a site that shows a phone but no street
-still contributes its phone).
+The address moves as one block (street, unit, city, state, ZIP all from the same
+source); the phone is separate, so a site that shows a phone but no street still
+contributes its phone.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
+
+from . import listing
 
 # The address/phone fields carried on a source record.
 CONTACT_FIELDS = ("street", "unit", "city", "state", "zip5", "phone")
@@ -55,12 +58,25 @@ def _map_site_location(loc: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _uses_site_address(site: dict[str, str]) -> bool:
+    """A site address is usable only with a street and somewhere to put it. A bare
+    city ("Serving College Station") or a PO box is nowhere a rep can visit."""
+    if re.match(r"\s*p\.?\s*o\.?\s*box\b", site.get("street") or "", re.I):
+        return False
+    return bool(site.get("street")) and bool(site.get("city") or site.get("zip5"))
+
+
 def _merge_fields(site: dict[str, str], anchor: dict[str, Any]) -> dict[str, str]:
-    """Field-by-field: site value where present, else the Google anchor value."""
-    out: dict[str, str] = {}
-    for f in CONTACT_FIELDS:
-        sv = _clean(site.get(f))
-        out[f] = sv if sv else _clean(anchor.get(f))
+    """The address moves as one block, from the site or from the anchor, never a
+    mix: one source's street in the other's city is an address nobody has. The
+    anchor fills a gap only when it is the same street. Phone is on its own."""
+    base = {f: _clean(anchor.get(f)) for f in CONTACT_FIELDS}
+    out = dict(base)
+    if _uses_site_address(site):
+        same = listing.same_street(site.get("street"), base["street"])
+        for f in ("street", "unit", "city", "state", "zip5"):
+            out[f] = site.get(f) or (base[f] if same or f == "state" else "")
+    out["phone"] = site.get("phone") or base["phone"]
     return out
 
 
@@ -80,7 +96,8 @@ def decide_site_contact(anchor: dict[str, Any], ai_result: Optional[dict[str, An
 
     locations_on_site = bool(ai_result.get("locations_on_site"))
     site = _map_site_location(ai_result.get("matched") or ai_result.get("location") or {})
-    has_site_values = any(site.get(f) for f in CONTACT_FIELDS)
+    has_address = _uses_site_address(site)
+    has_site_values = has_address or bool(site.get("phone"))
 
     # Nothing usable on the site -> keep Google, no flag.
     if not locations_on_site or not has_site_values:
@@ -90,7 +107,7 @@ def decide_site_contact(anchor: dict[str, Any], ai_result: Optional[dict[str, An
 
     if ai_result.get("match_found"):
         # Confident match: trust the website; flag only when the city differs.
-        diff_city = bool(_norm(site.get("city")) and _norm(site.get("city")) != _norm(anchor.get("city")))
+        diff_city = bool(has_address and _norm(site.get("city")) and _norm(site.get("city")) != _norm(anchor.get("city")))
         return {
             "chosen": chosen,
             "source": SRC_WEBSITE,
@@ -102,7 +119,7 @@ def decide_site_contact(anchor: dict[str, Any], ai_result: Optional[dict[str, An
     return {
         "chosen": chosen,
         "source": SRC_WEBSITE_NEAREST,
-        "flag": True,
+        "flag": has_address,  # only its phone was used: the address is still the listing's
         "reason": "site_nearest_no_match",
     }
 

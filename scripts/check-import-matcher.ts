@@ -113,6 +113,15 @@ const check = (name: string, cond: boolean, extra = "") => { (cond ? pass++ : fa
   check("H missing first_name errors", d.errors.filter((e) => e.code === "contact_missing_required").length === 2);
 }
 
+// H2) Possible contacts: only an explicit false clears it; older files have no column.
+{
+  const H = ["company_ref", "first_name", "is_possible_contact"];
+  const d = runContactsDryRun([H, ["r1", "A", "true"], ["r1", "B", "false"], ["r1", "C", ""]], autoMapContacts(H));
+  check("H2 possible contact parsed", d.records.map((r) => r.isPossible).join() === "true,false,true");
+  const old = runContactsDryRun([["company_ref", "first_name"], ["r1", "A"]], autoMapContacts(["company_ref", "first_name"]));
+  check("H2 no column means possible", old.records[0].isPossible);
+}
+
 // I) Contact links via company_id when no company_ref.
 {
   const H = ["company_id", "first_name", "email"];

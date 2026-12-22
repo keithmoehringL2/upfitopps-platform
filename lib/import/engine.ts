@@ -510,6 +510,7 @@ export const CONTACT_FIELDS: ImportField[] = [
   { key: "role_category", label: "Role category", required: false },
   { key: "current_status", label: "Current status", required: false },
   { key: "is_suggested_decision_maker", label: "Suggested decision-maker", required: false },
+  { key: "is_possible_contact", label: "Possible contact (not checked)", required: false },
   { key: "source", label: "Source", required: false },
   { key: "evidence_url", label: "Evidence URL", required: false },
 ];
@@ -528,6 +529,7 @@ const CONTACT_ALIASES: Record<string, string> = {
   "current status": "current_status", status: "current_status",
   "is suggested decision maker": "is_suggested_decision_maker", "suggested decision maker": "is_suggested_decision_maker", "decision maker": "is_suggested_decision_maker",
   source: "source",
+  "is possible contact": "is_possible_contact", "possible contact": "is_possible_contact",
   "evidence url": "evidence_url", evidence: "evidence_url",
 };
 
@@ -563,6 +565,7 @@ export interface ContactRecord {
   phone: string | null;
   title: string | null;
   isSuggestedDecisionMaker: boolean; // imported as is_decision_maker = false; a rep confirms
+  isPossible: boolean; // nobody has checked this person; only an explicit "false" clears it
   roleCategory: string | null;
   currentStatus: string | null;
   source: string | null;
@@ -618,6 +621,7 @@ export function runContactsDryRun(rows: string[][], columnMap: Record<string, st
       phone: rec.phone || null,
       title: rec.title || null,
       isSuggestedDecisionMaker: parseBool(rec.is_suggested_decision_maker),
+      isPossible: !["false", "0", "no", "n"].includes((rec.is_possible_contact ?? "").toLowerCase()),
       roleCategory: rec.role_category || null,
       currentStatus: rec.current_status || null,
       source: rec.source || null,

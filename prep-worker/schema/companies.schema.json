@@ -31,7 +31,7 @@
     "latitude": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
     "longitude": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
     "source": { "type": ["string", "null"], "enum": ["client", "local_search", "vio", "platform", null, ""] },
-    "website_status": { "type": ["string", "null"], "enum": ["verified", "name_only", "rejected", "none", null, ""] },
+    "website_status": { "type": ["string", "null"], "enum": ["verified", "name_only", "rejected", "blocked", "none", null, ""] },
     "identity_status": { "type": ["string", "null"], "enum": ["verified", "unverified", null, ""] },
     "excluded_from_cohort": { "type": ["boolean", "null"] },
     "source_program_id": { "type": ["string", "null"] },
