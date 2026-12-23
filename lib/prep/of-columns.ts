@@ -2,6 +2,9 @@
 // prep-worker/schema/*.schema.json). Shared by the export + audit surfaces so the
 // operator-driven export matches the worker's. Keep in step with the schema files.
 
+import { companyWebsite } from "./company-website";
+import { stripPoBox } from "./po-box";
+
 export const COMPANY_COLUMNS = [
   "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip",
   "phone", "email", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
@@ -56,13 +59,13 @@ export function companyToRow(
     company_id: s(c.companyIdIn ?? c.company_id_in),
     company_name: s(c.name),
     status: s(c.status ?? "prospect"),
-    address: s(c.address),
+    address: stripPoBox(s(c.address)), // never a PO box
     city: s(c.city),
     state: s(c.state),
     zip: s(c.zip5),
     phone: s(c.phone),
     email: s(c.email),
-    website: s(c.website),
+    website: companyWebsite(s(c.website)), // never a social page
     industry: s(c.industry),
     total_vehicles: s(c.totalVehicles ?? c.total_vehicles),
     truck_count: s(c.truckCount ?? c.truck_count),

@@ -125,5 +125,15 @@ check("email mailto kept even if not in text",
 check("strip_nul: drops NUL", cr.strip_nul("<p>a\x00b</p>"), "<p>ab</p>")
 check("strip_nul: None → empty", cr.strip_nul(None), "")
 
+def pg(url, t=None, rendered=False):
+    return {"url": url, "page_type": t, "rendered": rendered}
+
+
+check("render home then one contact page",
+      [p["url"] for p in cr.pages_to_render([pg("https://a.com/about", "about"), pg("https://a.com/contact", "contact"),
+                                             pg("https://a.com/contact-us", "contact"), pg("https://a.com/")])],
+      ["https://a.com/", "https://a.com/contact"])
+check("rendered pages not re-read", cr.pages_to_render([pg("https://a.com", rendered=True)]), [])
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

@@ -63,6 +63,10 @@ check("client list contact is not", ex.contact_row({**contact, "source": "source
 check("VIO contact is", ex.contact_row({**contact, "source": "source"}, "c", "vio")["is_possible_contact"], "true")
 check("contact dm bool->str", crow["is_suggested_decision_maker"], "true")
 
+check("export never carries a po box", ex.company_row({**company, "address": "PO Box 34355"})["address"], "")
+
+check("export never carries a social page", ex.company_row({**company, "website": "https://youtube.com/@x"})["website"], "")
+
 # CSV round-trips with the right header + values
 csv_text = ex.to_csv(ex.COMPANY_COLUMNS, [row])
 reader = list(csv.DictReader(io.StringIO(csv_text)))

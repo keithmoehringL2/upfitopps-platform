@@ -118,6 +118,32 @@ _STATES = {
 _STATE_ABBRS = set(_STATES.values())
 
 
+# "PO Box 12", "P.O. Box 12", "P O Drawer 7", "POB 12", "PO B 12", "Post Office Box 12".
+# A bare "Box 12" counts only at the start of the line ("RR 2 Box 45" is a real
+# place; so is "Box Elder Rd"). Keep in step with lib/prep/po-box.ts.
+_PO_BOX = re.compile(
+    r"(?:\b(?:p\.?\s*o\.?\s*(?:box|drawer)|post\s+office\s+(?:box|drawer)|postal\s+box)\b"
+    r"|\b(?:p\.?\s*o\.?\s*b|pob)\b(?=\.?\s*#?\s*\d)|^\s*box\b(?=\s*#?\s*\d))"
+    r"\.?\s*(?:(?:no\.?|number|#)\s*)?(?:[a-z]{0,2}-?\d[\w-]*|[a-z]\b(?!\.))?",
+    re.I,
+)
+
+
+def strip_po_box(street: Optional[str]) -> str:
+    """The street line without any PO box: "89 Curtis Dr PO Box 50" → "89 Curtis Dr",
+    and "" when the box was all there was. Nobody can visit a PO box, so one is
+    never part of an address."""
+    s = collapse_ws(street or "")
+    m = _PO_BOX.search(s)
+    if not m:
+        return s
+    before = s[: m.start()].strip(" ,;:/&|-(")
+    after = s[m.end():].strip(" ,;:/&|-)")
+    # Text after the box is a street only when it starts with a house number.
+    after = strip_po_box(after) if after[:1].isdigit() else ""
+    return ", ".join(p for p in (before, after) if p)
+
+
 def titlecase_address(street: Optional[str]) -> str:
     """Title-case a street line, KEEPING abbreviations and leaving directionals
     (N/S/E/W/NE/NW/SE/SW) uppercase. State/city/zip are separate fields."""
@@ -171,7 +197,7 @@ _NON_BUSINESS_DOMAINS = {
     "facebook.com", "fb.com", "m.facebook.com", "instagram.com", "twitter.com", "x.com",
     "linkedin.com", "yelp.com", "yellowpages.com", "yp.com", "google.com", "maps.google.com",
     "goo.gl", "bbb.org", "angi.com", "angieslist.com", "thumbtack.com", "nextdoor.com",
-    "foursquare.com", "mapquest.com", "youtube.com", "tiktok.com", "pinterest.com",
+    "foursquare.com", "mapquest.com", "youtube.com", "youtu.be", "tiktok.com", "pinterest.com",
     "indeed.com", "glassdoor.com", "manta.com", "chamberofcommerce.com", "superpages.com",
     "citysearch.com", "houzz.com", "homeadvisor.com", "wixsite.com", "squarespace.com",
 }
@@ -204,6 +230,23 @@ def root_domain(value: Optional[str]) -> Optional[str]:
     if registrable in _NON_BUSINESS_DOMAINS or last2 in _NON_BUSINESS_DOMAINS:
         return None
     return registrable
+
+
+# Site builders give a business its own page on a shared host: no domain of its
+# own to match on, but still its website.
+_BUILDER_HOSTS = ("wixsite.com", "squarespace.com", "sites.google.com")
+
+
+def company_website(url: Optional[str]) -> str:
+    """The URL when it can be a company's website, "" when it is a social or
+    directory page (Facebook, YouTube, Yelp...). Keep in step with
+    lib/prep/company-website.ts."""
+    s = (url or "").strip()
+    host = re.split(r"[/?#:]", re.sub(r"^[a-z]+://", "", s.lower()), maxsplit=1)[0]
+    on = lambda d: host == d or host.endswith("." + d)
+    if any(on(b) for b in _BUILDER_HOSTS):
+        return s
+    return "" if any(on(d) for d in _NON_BUSINESS_DOMAINS) else s
 
 
 # ── emails ───────────────────────────────────────────────────────────────────

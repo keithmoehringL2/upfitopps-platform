@@ -110,6 +110,13 @@ def best_name(names: Iterable[Optional[str]], other: Optional[str], places=(), t
     return best
 
 
+def website_name(names: Iterable[Optional[str]], site: Any, places=(), truncated: bool = False) -> str:
+    """The name a company's website uses, ready to store, or "" when it isn't
+    clearly the same company as the names we know."""
+    out = public_name(str(site or ""))
+    return "" if out and best_name(names, out, places, truncated) == DIFFERENT else out
+
+
 def public_name(raw: Optional[str]) -> str:
     """A website/Google name as we store it: legal suffix off, the owner's own
     capitals kept ("HHH Roofing"), all-caps and all-lower names title-cased."""
@@ -140,7 +147,10 @@ def parse_address(formatted: Optional[str]) -> dict[str, str]:
         out["state"], out["zip5"] = m.group(1), m.group(2) or ""
         out["city"] = parts[i - 1] if i >= 1 else ""
         if i >= 2:
-            out["street"], out["unit"] = parts[0], " ".join(parts[1:i - 1])
+            # A PO box may be its own part ("PO Box 5, 12 Oak St, ..."); drop it first.
+            lines = [s for s in (cleanup.strip_po_box(p) for p in parts[:i - 1]) if s]
+            if lines:
+                out["street"], out["unit"] = lines[0], " ".join(lines[1:])
         break
     return out
 
@@ -329,6 +339,24 @@ def open_questions(
     if industry.get("reason"):
         out.append({"kind": "industry", **industry})
     return out
+
+
+def site_mismatch(members: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The review question for a local search company whose website goes by a
+    different name, or None. `members`: its source records that carry that
+    website; one that matches it settles the question. A name check that already
+    asked for review has its own item."""
+    checks = [(m, (m["secondary_values"] or {}).get("site_check") or {}) for m in members]
+    if any(m["website_status"] != "rejected" and c.get("outcome") != "name_differs" for m, c in checks):
+        return None
+    for m, c in checks:
+        if c.get("outcome") in ("fail", "name_differs"):
+            return {
+                "kind": "website", "reason": "site_rejected", "root_domain": m["root_domain"],
+                "google_name": c.get("google_name"), "site_name": c.get("site_name"),
+                "site_names": c.get("site_names") or [], "has_signal": bool(c.get("has_signal")),
+            }
+    return None
 
 
 def settle_industry(

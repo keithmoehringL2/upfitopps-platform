@@ -28,6 +28,8 @@ import {
 } from "@/lib/db/prep-schema";
 import { listIndustriesAction } from "@/lib/prep/actions";
 import { CLIENT_COMPANY_COLUMNS, COMPANY_COLUMNS, CONTACT_COLUMNS, type ExportVariant, companyToRow, contactToRow, toCsv } from "@/lib/prep/of-columns";
+import { companyWebsite } from "@/lib/prep/company-website";
+import { stripPoBox } from "@/lib/prep/po-box";
 
 async function requireL2(): Promise<boolean> {
   const ctx = await getAuthContext();
@@ -457,7 +459,7 @@ export async function updateCompanyFieldsAction(
   const update: Record<string, string | number> = {};
   for (const f of allowed) {
     if (f in fields) {
-      const v = (fields[f] ?? "").trim();
+      const v = f === "address" ? stripPoBox(fields[f]) : f === "website" ? companyWebsite(fields[f]) : (fields[f] ?? "").trim();
       if (v !== ((current as Record<string, unknown>)[f] ?? "")) {
         update[f] = v;
         changed.push({ field: f, value: v });
@@ -673,7 +675,7 @@ async function listingUpdate(
   const update: Partial<typeof prepCompanies.$inferInsert> = {
     placeId: g?.place_id ?? null, lat: g?.lat ?? null, lng: g?.lng ?? null,
     identityStatus: g ? "confirmed" : "unverified",
-    rootDomain: hostOf(g?.website),
+    rootDomain: hostOf(companyWebsite(g?.website)),
   };
   // Re-score the signals that came from the listing (the scale and labels are
   // worker/priority.py's). A reviewer's own priority is left alone.
@@ -752,7 +754,7 @@ export async function commitCompanyReviewAction(
       }
       for (const [f, col] of cols) {
         if (f in company) {
-          const v = (company[f] ?? "").trim();
+          const v = f === "address" ? stripPoBox(company[f]) : f === "website" ? companyWebsite(company[f]) : (company[f] ?? "").trim();
           if (v !== ((current as Record<string, unknown>)[col] ?? "")) { update[col] = v; changed.push({ field: col, value: v }); }
         }
       }

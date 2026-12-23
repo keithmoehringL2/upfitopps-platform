@@ -107,5 +107,28 @@ check("flag any matching valid wins", F("1 Main St", "78702", [("1 Main St", "78
 check("flag zip differs", F("1 Main St", "78701", [("1 Main St", "78702", "valid")]), "unchecked")
 check("flag never checked", F("1 Main St", "78702", [("1 Main St", "78702", None)]), "unchecked")
 
+# social and directory pages are never a company website
+for raw, want in [
+    ("https://youtube.com/@LandlordLLC", ""), ("https://www.youtube.com/c/x", ""), ("youtu.be/abc", ""),
+    ("https://m.facebook.com/GuttersbyRoque/", ""), ("https://yelp.com/biz/x", ""), ("HTTPS://YouTube.com?x=1", ""),
+    ("https://acme.com", "https://acme.com"), ("https://netflix.com", "https://netflix.com"),
+    ("https://joes.wixsite.com/home", "https://joes.wixsite.com/home"),
+    ("https://sites.google.com/view/joe", "https://sites.google.com/view/joe"), ("", ""), (None, ""),
+]:
+    check(f"company website {raw!r}", c.company_website(raw), want)
+check("youtu.be has no domain", c.root_domain("https://youtu.be/abc"), None)
+
+# PO boxes are never part of an address
+for raw, want in [
+    ("PO Box 34355", ""), ("P.O. Box 20084", ""), ("P O BOX 123", ""), ("P.O.Box 9", ""), ("POB 77", ""), ("PO B 12", ""),
+    ("Post Office Box 5", ""), ("PO Drawer 7", ""), ("Box 12", ""), ("PO Box #A-12", ""), ("P.O. Box", ""),
+    ("89 Curtis Drive P.o. Box 50", "89 Curtis Drive"), ("89 Curtis Dr, PO Box 50", "89 Curtis Dr"),
+    ("PO Box 50, 89 Curtis Dr", "89 Curtis Dr"), ("PO Box 50 Station A", ""), ("One Plaza (PO Box 5)", "One Plaza"),
+    ("123 Main St", "123 Main St"), ("12 Box Elder Rd", "12 Box Elder Rd"), ("Box Elder Rd", "Box Elder Rd"),
+    ("RR 2 Box 45", "RR 2 Box 45"), ("40 Pobst Ave", "40 Pobst Ave"), ("7 Boxwood Ln", "7 Boxwood Ln"),
+    ("100 Post Office Rd", "100 Post Office Rd"), ("5 Po Boy Ln", "5 Po Boy Ln"), ("", ""), (None, ""),
+]:
+    check(f"po box {raw!r}", c.strip_po_box(raw), want)
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)

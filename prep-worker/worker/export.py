@@ -14,6 +14,8 @@ import io
 import json
 from typing import Any, Optional
 
+from . import cleanup
+
 COMPANY_COLUMNS = [
     "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip",
     "phone", "email", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
@@ -53,13 +55,13 @@ def company_row(c: dict, *, source: str = "local_search", owner_email: str = "",
         "company_id": _s(c.get("company_id_in")),
         "company_name": _s(c.get("name")),
         "status": _s(c.get("status") or "prospect"),
-        "address": _s(c.get("address")),
+        "address": cleanup.strip_po_box(c.get("address")),  # never a PO box
         "city": _s(c.get("city")),
         "state": _s(c.get("state")),
         "zip": _s(c.get("zip5")),
         "phone": _s(c.get("phone")),
         "email": _s(c.get("email")),
-        "website": _s(c.get("website")),
+        "website": cleanup.company_website(c.get("website")),  # never a social page
         "industry": _s(c.get("industry")),
         "total_vehicles": _s(c.get("total_vehicles")),
         "truck_count": _s(c.get("truck_count")),

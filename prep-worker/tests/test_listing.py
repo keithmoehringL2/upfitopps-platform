@@ -135,5 +135,25 @@ check("VIO alone", ind("Roofing", None, [], "Montroy Sheet Metal"), ("Roofing", 
 check("unmapped, nothing known", ind("MEDICAL EQUIP", None, []), (None, "vio", "industry_unknown"))
 check("made-up label ignored", ind("Roofing", {"primary": "Wizardry"}, [], "Acme Roofing"), ("Roofing", "vio", ""))
 
+# --- local search: website name, and names that don't match
+check("site name used", ls.website_name(["Hof Roofing & Construction Parma"], "HOF Roofing & Construction LLC", ("Parma",)), "HOF Roofing & Construction")
+check("other company's name never used", ls.website_name(["Khalil's Landscaping And Snow Removal"], "Cuyahoga Turf Co", ("Cleveland",)), "")
+check("no site name", ls.website_name(["Acme Roofing"], None), "")
+
+
+def member(status, outcome, **extra):
+    return {"website_status": status, "root_domain": "x.com",
+            "secondary_values": {"site_check": {"outcome": outcome, "google_name": "Khalil's", "site_name": "Cuyahoga Turf", **extra}}}
+
+
+_mm = ls.site_mismatch([member("rejected", "fail", has_signal=True)]) or {}
+check("rejected site flagged with both names", (_mm.get("reason"), _mm.get("google_name"), _mm.get("site_name"), _mm.get("has_signal")),
+      ("site_rejected", "Khalil's", "Cuyahoga Turf", True))
+check("accepted site under another name flagged", bool(ls.site_mismatch([member("verified", "name_differs")])), True)
+check("matching site not flagged", ls.site_mismatch([member("verified", "pass")]), None)
+check("one matching record settles it", ls.site_mismatch([member("rejected", "fail"), member("verified", "pass")]), None)
+check("already in review not doubled", ls.site_mismatch([member("rejected", "review")]), None)
+check("older run without a check", ls.site_mismatch([{"website_status": "rejected", "root_domain": "x.com", "secondary_values": None}]), None)
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

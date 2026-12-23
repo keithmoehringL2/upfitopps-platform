@@ -32,7 +32,6 @@ _NEEDED = {
     "TITLE", "BUS_PHONE", "SIC4_DESC", "SIC2_DESC", "TOTAL_UNITS",
 }
 
-_PO_BOX = re.compile(r"^\s*(P\.?\s*O\.?\s*(BOX|B)\b|POB\b|BOX\b|POST\s+OFFICE\s+BOX\b)", re.I)
 _WS = re.compile(r"\s+")
 VIO_NAME_MAX = 30  # Adrian Steel truncates registration names at 30 chars (VP-6)
 FLEET_LIST_MAX = 10
@@ -50,8 +49,7 @@ def _strip_float(s: str) -> str:
 
 
 def clean_vio_address(value: object) -> str:
-    v = _text(value)
-    return "" if _PO_BOX.match(v) else v
+    return cleanup.strip_po_box(_text(value))
 
 
 def _to_int(value: object) -> int:

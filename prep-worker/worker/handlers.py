@@ -57,7 +57,7 @@ def clean_up(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     _free, industries, sic = _load_reference(conn, settings_version_id)
 
     rows = conn.execute(
-        "SELECT id, name, street, city, state, zip5, phone, website, industry "
+        "SELECT id, name, street, unit, city, state, zip5, phone, website, industry "
         "FROM prep_source_records WHERE run_id=%s",
         (run_id,),
     ).fetchall()
@@ -66,7 +66,8 @@ def clean_up(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     with conn.transaction():
         for r in rows:
             name = cleanup.normalize_name(r["name"]) or None
-            street = cleanup.titlecase_address(r["street"]) or None
+            street = cleanup.titlecase_address(cleanup.strip_po_box(r["street"])) or None
+            unit = cleanup.strip_po_box(r["unit"]) or None
             city = cleanup.titlecase_name(cleanup.collapse_ws(r["city"] or "")) or None
             state = cleanup.normalize_state(r["state"]) or None
             zip5 = cleanup.normalize_zip(r["zip5"]) or None
@@ -74,9 +75,9 @@ def clean_up(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             root = cleanup.root_domain(r["website"])
             industry = cleanup.map_industry(r["industry"], industries, sic) or r["industry"]
             conn.execute(
-                "UPDATE prep_source_records SET name=%s, street=%s, city=%s, state=%s, "
+                "UPDATE prep_source_records SET name=%s, street=%s, unit=%s, city=%s, state=%s, "
                 "zip5=%s, phone=%s, root_domain=%s, industry=%s WHERE id=%s",
-                (name, street, city, state, zip5, phone, root, industry, r["id"]),
+                (name, street, unit, city, state, zip5, phone, root, industry, r["id"]),
             )
             n += 1
 
@@ -116,13 +117,16 @@ def address_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 )
             )
             status = cleanup.classify_address(res.matched, res.deliverable)
-            if res.matched:
+            # USPS will happily validate a PO box; keep the street we asked about.
+            if res.matched and not cleanup.strip_po_box(res.standardized_street):
+                status = "no_match"
+            if res.matched and status != "no_match":
                 conn.execute(
                     "UPDATE prep_source_records SET street=%s, city=%s, state=%s, zip5=%s, "
                     "unit=%s, rdi=%s, multi_unit=%s, lat=COALESCE(%s, lat), lng=COALESCE(%s, lng), "
                     "address_status=%s WHERE id=%s",
                     (
-                        cleanup.titlecase_address(res.standardized_street) or None,
+                        cleanup.titlecase_address(cleanup.strip_po_box(res.standardized_street)) or None,
                         cleanup.titlecase_name(cleanup.collapse_ws(res.city)) or None,
                         (res.state or "").upper()[:2] or None,
                         (res.zip5 or r["zip5"]) or None,
@@ -328,6 +332,10 @@ def website_discovery(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                     (chosen, cleanup.root_domain(chosen), r["id"]),
                 )
                 set_count += 1
+            elif r["website"] and r["label"] != "vio" and not cleanup.company_website(r["website"]):
+                # Only a Facebook/YouTube/directory page: that isn't a website. (VIO
+                # keeps it so the review card can show it; the export drops it.)
+                conn.execute("UPDATE prep_source_records SET website=NULL, root_domain=NULL WHERE id=%s", (r["id"],))
 
     log.info("website_discovery run=%s set=%s", run_id, set_count)
     return set_count
@@ -404,6 +412,46 @@ def _crawl_domain(conn, domain, home_url, keyword_map, fetcher, renderer) -> tup
     return False, written
 
 
+def _render_unproven(conn, run_id: Any, renderer) -> int:
+    """A script-built site can look complete on a plain fetch yet leave out the
+    phone and address its visitors see. Before a site is judged without either,
+    open its home page (then a contact page) in the real browser, and keep the
+    rendered page when it shows what was missing. Returns pages replaced."""
+    by_domain: dict[str, list] = {}
+    for r in conn.execute(
+        "SELECT root_domain, phone, street, zip5, secondary_values FROM prep_source_records "
+        "WHERE run_id=%s AND root_domain IS NOT NULL AND root_domain <> ''",
+        (run_id,),
+    ).fetchall():
+        by_domain.setdefault(r["root_domain"], []).append(r)
+
+    replaced = 0
+    for domain, recs in by_domain.items():
+        pages = conn.execute(
+            "SELECT url, page_type, content, rendered FROM prep_web_pages WHERE root_domain=%s", (domain,)
+        ).fetchall()
+        text = crawl.extract_text(" ".join((p["content"] or "") for p in pages))
+        missing = [r for r in recs if not _on_site(text, r)]
+        if not pages or not missing:
+            continue
+        for p in crawl.pages_to_render(pages):
+            fr = renderer.fetch(p["url"])
+            # fr.rendered: the offline stub isn't a browser, its page is made up.
+            if not (fr.ok and fr.rendered) or crawl.is_block_page(fr.status_code, fr.text):
+                continue
+            content = crawl.strip_nul(fr.text)
+            shown = crawl.extract_text(content)
+            if not any(_on_site(shown, r) for r in missing):
+                continue
+            conn.execute(
+                "UPDATE prep_web_pages SET content=%s, content_hash=%s, rendered=true, fetched_at=now() WHERE url=%s",
+                (content, hashlib.sha1(content.encode("utf-8", "ignore")).hexdigest(), p["url"]),
+            )
+            replaced += 1
+            break
+    return replaced
+
+
 def _provisional_name_match(name: str, text: str) -> bool:
     """Rough name-on-site check for SH-6 now; SH-7 (Piece 15) replaces it with the
     scored/AI bands."""
@@ -461,6 +509,7 @@ def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
         if blocked:
             blocked_domains.add(domain)
         crawled += 1
+    rendered = _render_unproven(conn, run_id, renderer)
 
     statused = 0
     with conn.transaction():
@@ -512,7 +561,7 @@ def website_crawl(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             )
             statused += 1
 
-    log.info("website_crawl run=%s domains_crawled=%s statused=%s", run_id, crawled, statused)
+    log.info("website_crawl run=%s domains_crawled=%s rendered=%s statused=%s", run_id, crawled, rendered, statused)
     return statused
 
 
@@ -595,6 +644,8 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             score, dmatch, _matched = namecheck.best_name_match(r["name"] or "", site_names, abbrev, generic)
             band = namecheck.name_band(score, dmatch, signal)
             backed = signal
+            if r["label"] == "local_search" and band == "fail" and signal:
+                band = "ai"  # its phone or address is on the site: ask before rejecting
             if r["label"] == "vio":
                 # Name first: compare what identifies the company, not trade words.
                 # The website comes from its Google listing, so an accepted listing
@@ -672,6 +723,20 @@ def name_check(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                             }
                         ),
                     ),
+                )
+            if r["label"] == "local_search":
+                # Kept for local_search_names and flag_site_mismatch.
+                parsed = ai_cache.get((rd, r["name"])) if band == "ai" else None
+                site_check = {
+                    "outcome": outcome, "has_signal": signal,
+                    "google_name": ((r["secondary_values"] or {}).get("site_check") or {}).get("google_name") or r["name"],
+                    "site_name": listing.public_name(str((parsed or {}).get("name") or "")) or None,
+                    "site_names": site_names[:5],
+                }
+                conn.execute(
+                    "UPDATE prep_source_records SET secondary_values=COALESCE(secondary_values,'{}'::jsonb) || %s::jsonb "
+                    "WHERE id=%s",
+                    (json.dumps({"site_check": site_check}), r["id"]),
                 )
             assessed += 1
 
@@ -1009,6 +1074,106 @@ def _site_profile_prompt(names: list[Optional[str]], site_names: list[str], text
     )
 
 
+def _site_profile(conn, run_id: Any, ai, cache: dict[str, dict], domain: str, names: list, industries) -> dict:
+    """What a website says its business is called and does; one AI call per domain."""
+    if domain not in cache:
+        html = " ".join(
+            (p["content"] or "")
+            for p in conn.execute("SELECT content FROM prep_web_pages WHERE root_domain=%s", (domain,)).fetchall()
+        )
+        res = ai.complete(AiRequest(
+            purpose="site_profile", system=_SITE_PROFILE_SYSTEM, max_tokens=300,
+            prompt=_site_profile_prompt(
+                names, namecheck.extract_site_names(html), crawl.extract_text(html), sorted(industries)
+            ),
+        ))
+        parsed = _parse_json(res.text)
+        cache[domain] = parsed if isinstance(parsed, dict) else {}
+        conn.execute(
+            "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) VALUES (%s,'site_profile',%s,%s,%s)",
+            (run_id, res.model, res.input_tokens + res.output_tokens,
+             json.dumps({"domain": domain, "parsed": cache[domain]})),
+        )
+    return cache[domain]
+
+
+@register("local_search_names")
+def local_search_names(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """The name from the company's own matching website instead of its Google
+    listing's, by the same rule as vio_profile: a website name that isn't clearly
+    the same company is never used, it goes to review (flag_site_mismatch). Google's
+    name stays in secondary_values.
+    Returns records renamed."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    run = conn.execute("SELECT settings_version_id FROM prep_runs WHERE id=%s", (run_id,)).fetchone()
+    _free, industries, _sic = _load_reference(conn, run["settings_version_id"] if run else None)
+    ai = get_ai()
+    profiles: dict[str, dict] = {}
+    renamed = 0
+    rows = conn.execute(
+        "SELECT id, name, city, root_domain, secondary_values FROM prep_source_records "
+        "WHERE run_id=%s AND label='local_search' AND website_status IN ('verified','name_only') "
+        "AND root_domain IS NOT NULL AND root_domain <> ''",
+        (run_id,),
+    ).fetchall()
+    with conn.transaction():
+        for r in rows:
+            google = ((r["secondary_values"] or {}).get("site_check") or {}).get("google_name") or r["name"]
+            profile = _site_profile(conn, run_id, ai, profiles, r["root_domain"], [google], industries)
+            name = listing.website_name([google], profile.get("name"), (r["city"],))
+            if name and name != r["name"]:
+                conn.execute("UPDATE prep_source_records SET name=%s WHERE id=%s", (name, r["id"]))
+                renamed += 1
+            elif not name and profile.get("name"):
+                # The site is theirs, but under another name: a person picks.
+                sc = {**((r["secondary_values"] or {}).get("site_check") or {}), "outcome": "name_differs",
+                      "google_name": google, "site_name": listing.public_name(str(profile["name"]))}
+                conn.execute(
+                    "UPDATE prep_source_records SET secondary_values=COALESCE(secondary_values,'{}'::jsonb) || %s::jsonb "
+                    "WHERE id=%s",
+                    (json.dumps({"site_check": sc}), r["id"]),
+                )
+    log.info("local_search_names run=%s renamed=%s of %s", run_id, renamed, len(rows))
+    return renamed
+
+
+@register("flag_site_mismatch")
+def flag_site_mismatch(conn: psycopg.Connection, job: dict[str, Any]) -> int:
+    """Local search: a company whose website belongs to a different name isn't
+    confirmed. Open an M4 item showing both names (VIO does this in
+    flag_unconfirmed). Idempotent per run. Returns items opened."""
+    payload = job.get("payload") or {}
+    run_id = payload.get("run_id") or job.get("run_id")
+    by_company: dict[Any, list] = {}
+    for r in conn.execute(
+        "SELECT c.id AS company_id, c.distributor_id, c.name, s.id AS source_id, s.root_domain, s.website_status, "
+        "s.secondary_values FROM prep_companies c JOIN prep_company_links l ON l.company_id = c.id "
+        "JOIN prep_source_records s ON s.id = l.source_record_id AND s.website = c.website "
+        "WHERE c.run_id=%s AND s.label='local_search' AND NOT c.excluded_from_cohort ORDER BY s.created_at, s.id",
+        (run_id,),
+    ).fetchall():
+        by_company.setdefault(r["company_id"], []).append(r)
+    opened = 0
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM prep_review_items WHERE run_id=%s AND queue='M4' AND payload->>'kind'='website'", (run_id,)
+        )
+        for company_id, members in by_company.items():
+            q = listing.site_mismatch(members)
+            if q is None:
+                continue
+            conn.execute(
+                "INSERT INTO prep_review_items (run_id, distributor_id, queue, company_ids, payload, status) "
+                "VALUES (%s,%s,'M4',%s,%s,'open')",
+                (run_id, members[0]["distributor_id"], json.dumps([str(company_id)]),
+                 json.dumps({**q, "record_name": members[0]["name"]})),
+            )
+            opened += 1
+    log.info("flag_site_mismatch run=%s items=%s", run_id, opened)
+    return opened
+
+
 @register("vio_profile")
 def vio_profile(conn: psycopg.Connection, job: dict[str, Any]) -> int:
     """Name and industry for VIO records, best source first: the company's own
@@ -1036,32 +1201,8 @@ def vio_profile(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             rd = r["root_domain"]
             profile: dict = {}
             if rd and r["website_status"] in ("verified", "name_only"):
-                if rd not in profiles:
-                    html = " ".join(
-                        (p["content"] or "")
-                        for p in conn.execute(
-                            "SELECT content FROM prep_web_pages WHERE root_domain=%s", (rd,)
-                        ).fetchall()
-                    )
-                    res = ai.complete(AiRequest(
-                        purpose="site_profile", system=_SITE_PROFILE_SYSTEM, max_tokens=300,
-                        prompt=_site_profile_prompt(
-                            names, namecheck.extract_site_names(html), crawl.extract_text(html), sorted(industries)
-                        ),
-                    ))
-                    parsed = _parse_json(res.text)
-                    profiles[rd] = parsed if isinstance(parsed, dict) else {}
-                    conn.execute(
-                        "INSERT INTO prep_ai_calls (run_id, purpose, model, tokens, result) "
-                        "VALUES (%s,'site_profile',%s,%s,%s)",
-                        (run_id, res.model, res.input_tokens + res.output_tokens,
-                         json.dumps({"domain": rd, "parsed": profiles[rd]})),
-                    )
-                profile = profiles[rd]
-
-            site_name = listing.public_name(str(profile.get("name") or ""))
-            if site_name and listing.best_name(names, site_name, (r["city"],), bool(r["name_truncated"])) == listing.DIFFERENT:
-                site_name = ""
+                profile = _site_profile(conn, run_id, ai, profiles, rd, names, industries)
+            site_name = listing.website_name(names, profile.get("name"), (r["city"],), bool(r["name_truncated"]))
             m = _vio_match(r)
             google = listing.type_industries((m.get("listing") or {}).get("types") or []) if m.get("fill") else []
             ind = listing.settle_industry(
@@ -1796,8 +1937,8 @@ def flag_unknown_industry(conn: psycopg.Connection, job: dict[str, Any]) -> int:
 
 
 _LS_STAGES = (local_search_discovery, clean_up, website_discovery, website_crawl,
-              name_check, site_contact, extract_contacts, address_check, assemble_companies,
-              flag_addresses, flag_unknown_industry)
+              name_check, local_search_names, site_contact, extract_contacts, address_check, assemble_companies,
+              flag_addresses, flag_site_mismatch, flag_unknown_industry)
 
 
 # Best source first: find the Google listing by name, read its website, then fill
@@ -1955,7 +2096,7 @@ def client_places(conn: psycopg.Connection, job: dict[str, Any]) -> int:
                 "name": res.name,
                 "phone": g_phone,
                 "website": res.website or None,
-                "street": cleanup.titlecase_address(street) or None,
+                "street": cleanup.titlecase_address(cleanup.strip_po_box(street)) or None,
                 "city": cleanup.titlecase_name(city) or None,
                 "state": cleanup.normalize_state(state) or None,
                 "zip5": cleanup.normalize_zip(zip5) or None,

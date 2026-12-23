@@ -34,13 +34,13 @@
 | `company_id` | optional | platform | UUID | Present only for records that already exist in the platform (platform export / resync). **Blank for net-new.** Phase 3 uses it as the match key; Phase 1 importer ignores it. |
 | `company_name` | **required** | platform | string | Display name. For a name/domain collision across distinct locations, the pipeline appends city → "Roto Rooter Cleveland" (see plan: matching). |
 | `status` | optional → defaults `prospect` | platform | `customer` \| `prospect` | The pipeline only knows customer vs not. Blank imports as `prospect`. `opp` is never in a file (rep-set). Hard rule: a customer is never downgraded to prospect on re-import. |
-| `address` | optional | platform | string | USPS-standardized, then title-cased for display, abbreviations kept ("123 Main St Ste 200"). Matching uses the canonical (uppercase/abbreviated) form. |
+| `address` | optional | platform | string | USPS-standardized, then title-cased for display, abbreviations kept ("123 Main St Ste 200"). Never a PO box: it is stripped, and a company with no street left goes to review. Matching uses the canonical (uppercase/abbreviated) form. |
 | `city` | optional | platform | string | |
 | `state` | optional | platform | 2-letter | Uppercase. |
 | `zip` | **required** | platform | 5 digits | |
 | `phone` | optional | platform | E.164 or 10-digit | No longer required (decision 2026-12-09). |
 | `email` | optional | pipeline | email | Company (general) email, e.g. info@. Export only: the importer has no company email field yet. |
-| `website` | optional | platform | URL | Root domain is derived by the platform (`lib/util/domain.ts`); domain is **not** a merge key. |
+| `website` | optional | platform | URL | Root domain is derived by the platform (`lib/util/domain.ts`); domain is **not** a merge key. Never a social or directory page (Facebook, YouTube, Yelp): those export blank. |
 | `industry` | optional | platform | string | L2 industry list (`industries.csv`). Maps to `company.industry_primary`. (No subcategory — `industrySub` dropped.) |
 | `total_vehicles` | optional | platform | int | VIO only; never estimated. |
 | `truck_count` | optional | platform | int | VIO only. |

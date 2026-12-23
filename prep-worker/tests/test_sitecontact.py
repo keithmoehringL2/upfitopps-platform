@@ -153,6 +153,10 @@ _e = sc.decide_site_contact(ANCHOR, {"locations_on_site": True, "match_found": T
 _p = sc.decide_site_contact(ANCHOR, {"locations_on_site": True, "match_found": True,
      "matched": {"street": "P.O. Box 20084", "city": "North Olmsted", "zip5": "44070"}})
 eq("PO box doesn't replace a street", _p["chosen"]["street"], "123 Google St")
+_q = sc.decide_site_contact(ANCHOR, {"locations_on_site": True, "match_found": True,
+     "matched": {"street": "89 Curtis Drive P.O. Box 50", "city": "North Olmsted", "zip5": "44070"}})
+eq("PO box dropped from a site street", _q["chosen"]["street"], "89 Curtis Drive")
+eq("PO box in the listing dropped", sc.decide_site_contact({**ANCHOR, "street": "PO Box 9"}, None)["chosen"]["street"], "")
 eq("same street keeps its ZIP", _e["chosen"]["zip5"], "44070")
 
 print(f"\ntest_sitecontact: {_passed} passed, {_failed} failed")

@@ -21,10 +21,9 @@ contributes its phone.
 
 from __future__ import annotations
 
-import re
 from typing import Any, Optional
 
-from . import listing
+from . import cleanup, listing
 
 # The address/phone fields carried on a source record.
 CONTACT_FIELDS = ("street", "unit", "city", "state", "zip5", "phone")
@@ -43,14 +42,20 @@ def _clean(s: Any) -> str:
     return str(s).strip() if s is not None else ""
 
 
+def _base(anchor: Optional[dict[str, Any]]) -> dict[str, str]:
+    """The listing's own values as strings, without any PO box."""
+    out = {f: _clean((anchor or {}).get(f)) for f in CONTACT_FIELDS}
+    return {**out, "street": cleanup.strip_po_box(out["street"]), "unit": cleanup.strip_po_box(out["unit"])}
+
+
 def _map_site_location(loc: dict[str, Any]) -> dict[str, str]:
     """Normalize an AI location object to our contact fields. Accepts common
     key spellings (zip/zip5/postal_code, phone/telephone)."""
     loc = loc or {}
     zip5 = _clean(loc.get("zip5") or loc.get("zip") or loc.get("postal_code") or loc.get("zip_code"))
     return {
-        "street": _clean(loc.get("street") or loc.get("address") or loc.get("street_address")),
-        "unit": _clean(loc.get("unit") or loc.get("suite")),
+        "street": cleanup.strip_po_box(_clean(loc.get("street") or loc.get("address") or loc.get("street_address"))),
+        "unit": cleanup.strip_po_box(_clean(loc.get("unit") or loc.get("suite"))),
         "city": _clean(loc.get("city")),
         "state": _clean(loc.get("state")),
         "zip5": zip5[:5],
@@ -60,9 +65,8 @@ def _map_site_location(loc: dict[str, Any]) -> dict[str, str]:
 
 def _uses_site_address(site: dict[str, str]) -> bool:
     """A site address is usable only with a street and somewhere to put it. A bare
-    city ("Serving College Station") or a PO box is nowhere a rep can visit."""
-    if re.match(r"\s*p\.?\s*o\.?\s*box\b", site.get("street") or "", re.I):
-        return False
+    city ("Serving College Station") or a PO box (already stripped to no street) is
+    nowhere a rep can visit."""
     return bool(site.get("street")) and bool(site.get("city") or site.get("zip5"))
 
 
@@ -70,7 +74,7 @@ def _merge_fields(site: dict[str, str], anchor: dict[str, Any]) -> dict[str, str
     """The address moves as one block, from the site or from the anchor, never a
     mix: one source's street in the other's city is an address nobody has. The
     anchor fills a gap only when it is the same street. Phone is on its own."""
-    base = {f: _clean(anchor.get(f)) for f in CONTACT_FIELDS}
+    base = _base(anchor)
     out = dict(base)
     if _uses_site_address(site):
         same = listing.same_street(site.get("street"), base["street"])
@@ -89,7 +93,7 @@ def decide_site_contact(anchor: dict[str, Any], ai_result: Optional[dict[str, An
     Returns {chosen: {CONTACT_FIELDS}, source, flag: bool, reason, review: bool}.
     """
     anchor = anchor or {}
-    base = {f: _clean(anchor.get(f)) for f in CONTACT_FIELDS}
+    base = _base(anchor)
 
     if not ai_result:
         return {"chosen": base, "source": SRC_GOOGLE, "flag": False, "reason": "ai_unavailable"}
@@ -143,7 +147,7 @@ def keep_in_region(decision: dict[str, Any], anchor: dict[str, Any], allowed: se
     site_state = region.valid_state((decision.get("chosen") or {}).get("state"))
     if not site_state or site_state in allowed:
         return decision
-    base = {f: _clean((anchor or {}).get(f)) for f in CONTACT_FIELDS}
+    base = _base(anchor)
     google_in_region = region.valid_state(base.get("state")) in allowed and bool(base.get("street"))
     if google_in_region:
         return {"chosen": base, "source": SRC_GOOGLE, "flag": True, "reason": REASON_OUT_OF_REGION}
@@ -185,6 +189,8 @@ def site_location_prompt(anchor: dict[str, Any], page_text: str, max_chars: int 
         "- If the site lists locations but NONE clearly corresponds to the anchor, "
         "return the geographically NEAREST one and set match_found=false.\n"
         "- If the site shows no address or phone at all, set locations_on_site=false.\n"
+        "- A PO Box is never an address: return the street address instead, or leave "
+        "street blank if the site shows only a PO Box.\n"
         "- Copy address/phone exactly as written on the site; do not invent values.\n\n"
         "Return JSON only:\n"
         '{"locations_on_site": bool, "multiple_locations": bool, "match_found": bool, '

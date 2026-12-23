@@ -218,6 +218,15 @@ def needs_render(ok: bool, text: str, min_text_len: int = 200) -> bool:
     return ok and len(extract_text(text)) < min_text_len
 
 
+def pages_to_render(pages: list[dict]) -> list[dict]:
+    """Stored pages worth re-reading in a browser when a site shows no phone or
+    address: the home page, then one contact page. Pages already rendered aren't."""
+    todo = [p for p in pages if not p["rendered"]]
+    home = sorted((p for p in todo if urlparse(p["url"]).path in ("", "/")), key=lambda p: len(p["url"]))[:1]
+    contact = [p for p in todo if p["page_type"] == "contact" and p not in home][:1]
+    return home + contact
+
+
 # Markers of an anti-bot / Cloudflare interstitial (the "Just a moment…" page).
 # We DETECT these and decline the site (keep Google + flag review) — we never try
 # to get past the challenge.

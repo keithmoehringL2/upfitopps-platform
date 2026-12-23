@@ -255,6 +255,23 @@ function ItemDetails({ payload, tool }: { payload: unknown; tool?: string }) {
       </div>
     );
   }
+  if (p.kind === "website" && p.reason === "site_rejected" && p.google_name) {
+    const names = Array.isArray(p.site_names) ? (p.site_names as unknown[]).map(text).filter(Boolean) : [];
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <CompareBox label="Google listing (used below)" main={text(p.google_name)} sub="" />
+          <CompareBox tint label="Website" main={text(p.site_name) || names.slice(0, 3).join(" · ") || "No name found"} sub={text(p.root_domain)} />
+        </div>
+        <div style={{ fontSize: 13 }}>
+          {p.has_signal
+            ? "The website shows this company's phone or address, so it may be the same business under a newer name."
+            : "This company's phone and address weren't found on the website."}
+          {" "}If the website is right, change the name below; if not, remove the website.
+        </div>
+      </div>
+    );
+  }
   if (p.kind === "website") {
     return text(p.root_domain) ? <div style={{ fontSize: 13, overflowWrap: "anywhere" }}><span style={detailLabel}>Website:</span> {text(p.root_domain)}</div> : null;
   }
