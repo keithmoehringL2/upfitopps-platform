@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 COMPANY_COLUMNS = [
     "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip",
-    "phone", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
+    "phone", "email", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
     "priority_score", "priority_note", "owner_email", "program_code", "touch_interval_days",
     "place_id", "latitude", "longitude", "source", "website_status", "identity_status",
     "excluded_from_cohort", "source_program_id", "collected_at", "priority_signals",
@@ -58,6 +58,7 @@ def company_row(c: dict, *, source: str = "local_search", owner_email: str = "",
         "state": _s(c.get("state")),
         "zip": _s(c.get("zip5")),
         "phone": _s(c.get("phone")),
+        "email": _s(c.get("email")),
         "website": _s(c.get("website")),
         "industry": _s(c.get("industry")),
         "total_vehicles": _s(c.get("total_vehicles")),

@@ -33,7 +33,7 @@ check("contact columns match schema", ex.CONTACT_COLUMNS, list(cont_schema["prop
 
 company = {
     "id": "c-123", "name": "Acme Plumbing", "status": "prospect", "address": "123 Main St",
-    "city": "Cleveland", "state": "OH", "zip5": "44101", "phone": "+12165551212",
+    "city": "Cleveland", "state": "OH", "zip5": "44101", "phone": "+12165551212", "email": "info@acme.com",
     "website": "https://acme.com", "industry": "Plumbing", "priority_score": 3,
     "priority_explanation": "2 signals: commercial address, 20+ Google reviews",
     "place_id": "ChIJ", "lat": 41.5, "lng": -81.7, "identity_status": "confirmed",
@@ -43,6 +43,7 @@ company = {
 row = ex.company_row(company)
 check("company_ref = id", row["company_ref"], "c-123")
 check("zip from zip5", row["zip"], "44101")
+check("company email", row["email"], "info@acme.com")
 check("source local_search", row["source"], "local_search")
 check("excluded bool->str", row["excluded_from_cohort"], "false")
 check("priority_signals json", row["priority_signals"], json.dumps({"commercial_address": True}))

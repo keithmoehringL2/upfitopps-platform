@@ -39,6 +39,7 @@
 | `state` | optional | platform | 2-letter | Uppercase. |
 | `zip` | **required** | platform | 5 digits | |
 | `phone` | optional | platform | E.164 or 10-digit | No longer required (decision 2026-12-09). |
+| `email` | optional | pipeline | email | Company (general) email, e.g. info@. Export only: the importer has no company email field yet. |
 | `website` | optional | platform | URL | Root domain is derived by the platform (`lib/util/domain.ts`); domain is **not** a merge key. |
 | `industry` | optional | platform | string | L2 industry list (`industries.csv`). Maps to `company.industry_primary`. (No subcategory — `industrySub` dropped.) |
 | `total_vehicles` | optional | platform | int | VIO only; never estimated. |

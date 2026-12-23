@@ -4,7 +4,7 @@
 
 export const COMPANY_COLUMNS = [
   "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip",
-  "phone", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
+  "phone", "email", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
   "priority_score", "priority_note", "owner_email", "program_code", "touch_interval_days",
   "place_id", "latitude", "longitude", "source", "website_status", "identity_status",
   "excluded_from_cohort", "source_program_id", "collected_at", "priority_signals",
@@ -17,7 +17,8 @@ export const PREP_ONLY_COMPANY_COLUMNS = [
   "source_program_id", "collected_at", "priority_signals",
 ] as const;
 
-/** Client export: only the columns the platform import takes in. */
+/** Client export: the columns the platform import takes in, plus the company
+ * email (the import has no company email field yet, so it skips that one). */
 export const CLIENT_COMPANY_COLUMNS = COMPANY_COLUMNS.filter(
   (c) => !(PREP_ONLY_COMPANY_COLUMNS as readonly string[]).includes(c),
 );
@@ -60,6 +61,7 @@ export function companyToRow(
     state: s(c.state),
     zip: s(c.zip5),
     phone: s(c.phone),
+    email: s(c.email),
     website: s(c.website),
     industry: s(c.industry),
     total_vehicles: s(c.totalVehicles ?? c.total_vehicles),

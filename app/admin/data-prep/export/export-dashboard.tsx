@@ -232,7 +232,7 @@ function RunPanel({ run, distributorName, onClose, onExported }: {
                 </div>
                 <span style={{ fontSize: 12, color: "var(--neutral-600)" }}>
                   {variant === "client"
-                    ? "Only the columns the platform import takes in. Use this to share with a client or to import."
+                    ? "The columns the platform import takes in, plus company email. Use this to share with a client or to import."
                     : `Every column, including prep-only data (${PREP_ONLY_COMPANY_COLUMNS.join(", ")}).`}
                 </span>
               </div>
