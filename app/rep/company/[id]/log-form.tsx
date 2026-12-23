@@ -60,6 +60,8 @@ export function LogOutcomeForm({
 
   const isGk = outcome === "gatekeeper";
   const isDm = outcome === "decision_maker";
+  const isMessage = outcome === "texted" || outcome === "emailed";
+  const hasNote = isGk || isDm || isMessage;
 
   // When offline, don't hit the server action — queue the outcome in the local
   // outbox (IndexedDB) and move on. OfflineSync replays it on reconnect.
@@ -82,9 +84,9 @@ export function LogOutcomeForm({
   }
 
   // Compose the note the way the prototype does for gatekeeper calls. Notes
-  // only apply to Gatekeeper / Decision-Maker, so any note typed before
-  // switching to another outcome is dropped on submit.
-  const composedNote = !(isGk || isDm)
+  // only apply to Gatekeeper / Decision-Maker / Texted / Emailed, so any note
+  // typed before switching to another outcome is dropped on submit.
+  const composedNote = !hasNote
     ? ""
     : isGk && who.trim()
       ? `Spoke with ${who.trim()}. ${note}`.trim()
@@ -158,16 +160,16 @@ export function LogOutcomeForm({
             </div>
           )}
 
-          {/* Per the design, a free-text note is offered only for Gatekeeper
-              and Decision-Maker calls. */}
-          {(isGk || isDm) && (
+          {/* A free-text note is offered for Gatekeeper and Decision-Maker calls
+              (per the design), and for texts and emails. */}
+          {hasNote && (
             <div className="field">
               <label>Note (optional)</label>
               <textarea
                 className="input"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="What happened?"
+                placeholder={outcome === "texted" ? "What was the text about?" : outcome === "emailed" ? "What was the email about?" : "What happened?"}
                 style={{ minHeight: 72, fontSize: 15 }}
               />
             </div>

@@ -43,7 +43,7 @@ import { suggestMatches, type MatchTarget } from "../match/suggest";
 import { rootDomain } from "../util/domain";
 import type { AuthContext } from "../auth/context";
 import { isManufacturerRole } from "../auth/context";
-import { outcomeMeta, type OutcomeValue } from "../rep/outcomes";
+import { ATTEMPT_OUTCOMES, isAttemptOutcome, outcomeMeta, type OutcomeValue } from "../rep/outcomes";
 import { sendWrongNumberAlert } from "../email/alerts";
 import {
   mergeSettings,
@@ -188,9 +188,10 @@ function descriptiveFields(f: {
 }
 
 // ── Manufacturer aggregate-only read model helpers ────────────────────────
-// A recorded "attempt" is a call with a saved outcome (skips the data-quality
-// wrong_number). "DM reached" is specifically a decision_maker outcome.
-const MFR_ATTEMPT = new Set(["no_answer", "voicemail", "gatekeeper", "decision_maker"]);
+// A recorded "attempt" is a saved call, text or email outcome (skips the
+// data-quality wrong_number). "DM reached" is specifically a decision_maker outcome.
+const MFR_ATTEMPT = new Set<string>(ATTEMPT_OUTCOMES);
+const ATTEMPT_OUTCOMES_SQL = sql.raw(ATTEMPT_OUTCOMES.map((o) => `'${o}'`).join(","));
 
 type CohortCompany = {
   id: string;
@@ -1667,7 +1668,7 @@ export const data = {
         convertedAt: company.convertedAt,
         hasDm: hasDecisionMakerSql,
         hasOpp: sql<boolean>`exists (select 1 from "opportunity" where "opportunity"."company_id" = ${COMPANY_ID})`,
-        attempted: sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in ('no_answer','voicemail','gatekeeper','decision_maker'))`,
+        attempted: sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in (${ATTEMPT_OUTCOMES_SQL}))`,
         contacted: sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in ('gatekeeper','decision_maker'))`,
         lastActivityAt: sql<string | null>`(select max("interaction"."created_at") from "interaction" where "interaction"."company_id" = ${COMPANY_ID})`,
       })
@@ -1946,7 +1947,7 @@ export const data = {
         distributorId,
         companyId: input.companyId,
         repUserId: ctx.userId,
-        channel: "call",
+        channel: input.outcome === "texted" ? "text" : input.outcome === "emailed" ? "email" : "call",
         outcome: input.outcome,
         note: note || null,
       })
@@ -2904,7 +2905,7 @@ export const data = {
         .where(eq(company.distributorId, distributorId)),
     ]);
 
-    const isAttempt = (o: string) => ["no_answer", "voicemail", "gatekeeper", "decision_maker"].includes(o);
+    const isAttempt = isAttemptOutcome;
     const periodActs = acts.filter((a) => a.createdAt >= since);
 
     const rows = reps
@@ -3090,8 +3091,7 @@ export const data = {
     );
     const reps = filters.repId ? allReps.filter((r) => r.id === filters.repId) : allReps;
 
-    const isAttempt = (o: string) =>
-      ["no_answer", "voicemail", "gatekeeper", "decision_maker"].includes(o);
+    const isAttempt = isAttemptOutcome;
     const isContact = (o: string) => ["gatekeeper", "decision_maker"].includes(o);
 
     // Daily attempts, last 14 local days: total attempts and unique companies.
@@ -3202,7 +3202,7 @@ export const data = {
     // prospects can be counted; the funnel itself uses only non-customers.
     const conds = prospectFilterConds(distributorId, filters);
 
-    const attemptedSql = sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in ('no_answer','voicemail','gatekeeper','decision_maker'))`;
+    const attemptedSql = sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in (${ATTEMPT_OUTCOMES_SQL}))`;
     const contactedSql = sql<boolean>`exists (select 1 from "interaction" where "interaction"."company_id" = ${COMPANY_ID} and "interaction"."outcome" in ('gatekeeper','decision_maker'))`;
 
     // Last 7 local days, today included.
@@ -3245,7 +3245,7 @@ export const data = {
             ...conds,
             sql`${company.lifecycleState} <> 'customer'`,
             gte(interaction.createdAt, since7),
-            inArray(interaction.outcome, ["no_answer", "voicemail", "gatekeeper", "decision_maker"]),
+            inArray(interaction.outcome, [...ATTEMPT_OUTCOMES]),
           ),
         ),
     ]);
@@ -3559,8 +3559,7 @@ export const data = {
     const openOppWeek = weekSeries(actsRecent.filter((a) => openCompanyIds.has(a.companyId)));
 
     // Team activity: attempts per day for the last 14 days.
-    const isAttempt = (o: string) =>
-      ["no_answer", "voicemail", "gatekeeper", "decision_maker"].includes(o);
+    const isAttempt = isAttemptOutcome;
     const days = fortnight.map((date) => ({ date, attempts: 0 }));
     for (const a of recentActs) {
       if (!isAttempt(a.outcome)) continue;
@@ -3647,8 +3646,7 @@ export const data = {
           lt(interaction.createdAt, curStart),
         ),
       );
-    const isAttempt = (o: string) =>
-      ["no_answer", "voicemail", "gatekeeper", "decision_maker"].includes(o);
+    const isAttempt = isAttemptOutcome;
     const trend = {
       prevAttempts: prevActs.filter((a) => isAttempt(a.outcome)).length,
       prevDm: prevActs.filter((a) => a.outcome === "decision_maker").length,

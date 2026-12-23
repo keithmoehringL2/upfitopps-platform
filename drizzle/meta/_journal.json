@@ -155,6 +155,13 @@
       "when": 1797536479186,
       "tag": "0021_amazing_wild_child",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798030345785,
+      "tag": "0022_texted_emailed_outcomes",
+      "breakpoints": true
     }
   ]
 }

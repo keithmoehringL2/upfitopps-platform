@@ -1,5 +1,5 @@
-// The call outcomes a rep logs, matching the design handoff's Rep Mobile
-// prototype exactly (labels, Phosphor icons, and default cadences in days).
+// The outreach outcomes a rep logs: the design handoff's call outcomes (labels,
+// Phosphor icons, and default cadences in days) plus Texted and Emailed.
 // Single source of truth shared by the gateway (which applies the effects) and
 // the UI (which renders the tiles). Keep in sync with the interaction_outcome
 // enum in lib/db/schema.ts.
@@ -9,6 +9,8 @@ export type OutcomeValue =
   | "voicemail"
   | "gatekeeper"
   | "decision_maker"
+  | "texted"
+  | "emailed"
   | "wrong_number";
 
 export interface OutcomeMeta {
@@ -25,8 +27,22 @@ export const OUTCOMES: readonly OutcomeMeta[] = [
   { value: "voicemail", label: "Left Voicemail", icon: "ph-voicemail", cadenceDays: 5 },
   { value: "gatekeeper", label: "Spoke to Gatekeeper", icon: "ph-user-switch", cadenceDays: 7 },
   { value: "decision_maker", label: "Spoke to Decision-Maker", icon: "ph-handshake", cadenceDays: 14 },
+  { value: "texted", label: "Texted", icon: "ph-chat-text", cadenceDays: 3 },
+  { value: "emailed", label: "Emailed", icon: "ph-envelope-simple", cadenceDays: 5 },
   { value: "wrong_number", label: "Wrong Number", icon: "ph-phone-x", cadenceDays: null },
 ] as const;
+
+/**
+ * Outcomes that count as an outreach attempt in reports, goals and the
+ * leaderboard: everything except wrong_number, which is a data-quality flag.
+ */
+export const ATTEMPT_OUTCOMES: readonly OutcomeValue[] = OUTCOMES.map((o) => o.value).filter(
+  (v) => v !== "wrong_number",
+);
+
+export function isAttemptOutcome(value: string): boolean {
+  return (ATTEMPT_OUTCOMES as readonly string[]).includes(value);
+}
 
 /** "Not interested now" under Decision-Maker uses the manager's longer setting. */
 export const NOT_INTERESTED_CADENCE_DAYS = 60;

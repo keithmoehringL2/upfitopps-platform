@@ -8,6 +8,8 @@ export type CadenceKey =
   | "gatekeeper"
   | "decision_maker"
   | "not_interested"
+  | "texted"
+  | "emailed"
   | "wrong_number";
 
 // Default follow-up interval per outcome (days) — used when a rep logs an
@@ -19,6 +21,8 @@ export const CADENCE_ROWS: { key: CadenceKey; label: string }[] = [
   { key: "gatekeeper", label: "Spoke to Gatekeeper" },
   { key: "decision_maker", label: "Spoke to Decision-Maker" },
   { key: "not_interested", label: "Not interested now" },
+  { key: "texted", label: "Texted" },
+  { key: "emailed", label: "Emailed" },
   { key: "wrong_number", label: "Wrong Number" },
 ];
 
@@ -51,7 +55,7 @@ export interface ManagerSettings {
 
 export function defaultSettings(): ManagerSettings {
   return {
-    cadence: { no_answer: 3, voicemail: 5, gatekeeper: 7, decision_maker: 14, not_interested: 60, wrong_number: null },
+    cadence: { no_answer: 3, voicemail: 5, gatekeeper: 7, decision_maker: 14, not_interested: 60, texted: 3, emailed: 5, wrong_number: null },
     parking: { attemptsBeforeParking: 4, parkDays: 90 },
     opportunity: { prospectReentryDays: 30 },
     customer: { snoozeDays: 7, remindersInDailyEmail: true },

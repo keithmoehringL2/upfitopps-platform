@@ -59,7 +59,7 @@ export default async function ActivityModulePage({
           totalNoun: ["attempt", "attempts"],
           companiesNoun: ["unique company attempted", "unique companies attempted"],
           periodText: "in the last 14 days",
-          note: "Attempts = no answer, voicemail, gatekeeper or decision-maker outcomes. A company attempted on two different days counts on each day, but once in the 14-day total.",
+          note: "Attempts = no answer, voicemail, gatekeeper, decision-maker, texted or emailed outcomes. A company attempted on two different days counts on each day, but once in the 14-day total.",
         }}
       />
 

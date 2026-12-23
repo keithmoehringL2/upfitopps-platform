@@ -106,7 +106,7 @@ export default async function ProspectsModulePage({
           companiesLabel: "Companies attempted",
           totalNoun: ["attempt", "attempts"],
           companiesNoun: ["unique company attempted", "unique companies attempted"],
-          note: "Attempts = no answer, voicemail, gatekeeper or decision-maker outcomes on prospects. A company attempted on two different days counts on each day, but once in the weekly total.",
+          note: "Attempts = no answer, voicemail, gatekeeper, decision-maker, texted or emailed outcomes on prospects. A company attempted on two different days counts on each day, but once in the weekly total.",
         }}
       />
 

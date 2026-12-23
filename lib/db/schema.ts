@@ -96,6 +96,8 @@ export const interactionOutcomeEnum = pgEnum("interaction_outcome", [
   "gatekeeper",
   "decision_maker",
   "wrong_number",
+  "texted",
+  "emailed",
 ]);
 
 // ---------------------------------------------------------------------------
