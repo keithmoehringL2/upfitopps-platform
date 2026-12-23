@@ -17,7 +17,7 @@ from typing import Any, Optional
 from . import cleanup
 
 COMPANY_COLUMNS = [
-    "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip",
+    "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip", "address_type",
     "phone", "email", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
     "priority_score", "priority_note", "owner_email", "program_code", "touch_interval_days",
     "place_id", "latitude", "longitude", "source", "website_status", "identity_status",
@@ -47,7 +47,8 @@ def _date(v: Any) -> str:
         return str(v)
 
 
-def company_row(c: dict, *, source: str = "local_search", owner_email: str = "", website_status: str = "") -> dict:
+def company_row(c: dict, *, source: str = "local_search", owner_email: str = "", website_status: str = "",
+                address_type: str = "") -> dict:
     """Map a prep_companies DB row (dict) to an OF-1 companies.csv row dict."""
     signals = c.get("priority_signals")
     return {
@@ -59,6 +60,7 @@ def company_row(c: dict, *, source: str = "local_search", owner_email: str = "",
         "city": _s(c.get("city")),
         "state": _s(c.get("state")),
         "zip": _s(c.get("zip5")),
+        "address_type": address_type if address_type in ("residential", "commercial") else "",
         "phone": _s(c.get("phone")),
         "email": _s(c.get("email")),
         "website": cleanup.company_website(c.get("website")),  # never a social page

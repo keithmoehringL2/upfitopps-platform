@@ -126,6 +126,7 @@ export async function saveCompanyNotesAction(companyId: string, notes: string): 
 }
 
 export type CompanyDetailFields = {
+  addressType?: string;
   phone?: string; email?: string; website?: string; address?: string; city?: string; state?: string; zip?: string;
   industryPrimary?: string; totalVehicles?: number | null; truckCount?: number | null; vanCount?: number | null;
 };

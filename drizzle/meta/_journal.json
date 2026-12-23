@@ -162,6 +162,13 @@
       "when": 1798030345785,
       "tag": "0022_texted_emailed_outcomes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798030701116,
+      "tag": "0023_company_address_type",
+      "breakpoints": true
     }
   ]
 }

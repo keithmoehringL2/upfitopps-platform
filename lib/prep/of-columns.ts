@@ -4,9 +4,10 @@
 
 import { companyWebsite } from "./company-website";
 import { stripPoBox } from "./po-box";
+import { parseAddressType } from "../address-type";
 
 export const COMPANY_COLUMNS = [
-  "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip",
+  "company_ref", "company_id", "company_name", "status", "address", "city", "state", "zip", "address_type",
   "phone", "email", "website", "industry", "total_vehicles", "truck_count", "van_count", "fleet_mix",
   "priority_score", "priority_note", "owner_email", "program_code", "touch_interval_days",
   "place_id", "latitude", "longitude", "source", "website_status", "identity_status",
@@ -51,7 +52,7 @@ function dateOnly(v: unknown): string {
 /** A prep company row (snake-ish keys from the DB select) → OF-1 companies row. */
 export function companyToRow(
   c: Record<string, unknown>,
-  opts: { source?: string; ownerEmail?: string; websiteStatus?: string } = {},
+  opts: { source?: string; ownerEmail?: string; websiteStatus?: string; addressType?: string } = {},
 ): CsvRow {
   const signals = c.prioritySignals ?? c.priority_signals;
   return {
@@ -63,6 +64,7 @@ export function companyToRow(
     city: s(c.city),
     state: s(c.state),
     zip: s(c.zip5),
+    address_type: parseAddressType(opts.addressType) ?? "", // blank when USPS doesn't know
     phone: s(c.phone),
     email: s(c.email),
     website: companyWebsite(s(c.website)), // never a social page

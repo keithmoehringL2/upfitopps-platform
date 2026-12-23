@@ -137,6 +137,7 @@ const check = (name: string, cond: boolean, extra = "") => { (cond ? pass++ : fa
     industry: "vio_industry", fleet_mix: "model_mix", company_ref: "company_ref",
   };
   check("J export columns auto-map", Object.entries(want).every(([h, f]) => m[h] === f), JSON.stringify(m));
+  check("J address_type auto-maps", m.address_type === "address_type");
   check("J source maps to lead source", m.source === "source");
   check("J prep-only columns left out", m.priority_signals === "" && m.identity_status === "");
 }
@@ -155,6 +156,18 @@ const check = (name: string, cond: boolean, extra = "") => { (cond ? pass++ : fa
   check("K place + coords kept", a.fields.placeId === "PID1" && a.fields.latitude === 29.76 && a.fields.longitude === -95.36);
   check("K blank status / bad coord → null", b.lifecycleState === null && b.fields.latitude === null);
   check("K status opp rejected", d.errors.some((e) => e.label === "Crud" && e.code === "invalid_status"));
+}
+
+// K2) Residential / commercial: any case is taken; unknown or blank is null.
+{
+  const H = ["company_name", "address", "zip", "address_type"];
+  const d = runDryRun([H,
+    ["Acme", "1 Main St", "77001", "Commercial"],
+    ["Bolt", "2 Main St", "77001", "residential"],
+    ["Crud", "3 Main St", "77001", "unknown"],
+  ], autoMap(H), ctx([]));
+  const t = (l: string) => d.records.find((r) => r.label === l)?.fields.addressType;
+  check("K2 address type", t("Acme") === "commercial" && t("Bolt") === "residential" && t("Crud") === null && d.errors.length === 0);
 }
 
 // L) Resync: company_id naming an existing company updates it, whatever the street.

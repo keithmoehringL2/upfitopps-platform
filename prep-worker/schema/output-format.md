@@ -38,6 +38,7 @@
 | `city` | optional | platform | string | |
 | `state` | optional | platform | 2-letter | Uppercase. |
 | `zip` | **required** | platform | 5 digits | |
+| `address_type` | optional | platform | `residential` \| `commercial` | USPS result for the street address. Blank = unknown (never overwrites a known value on re-import unless the street changed). |
 | `phone` | optional | platform | E.164 or 10-digit | No longer required (decision 2026-12-09). |
 | `email` | optional | pipeline | email | Company (general) email, e.g. info@. Export only: the importer has no company email field yet. |
 | `website` | optional | platform | URL | Root domain is derived by the platform (`lib/util/domain.ts`); domain is **not** a merge key. Never a social or directory page (Facebook, YouTube, Yelp): those export blank. |

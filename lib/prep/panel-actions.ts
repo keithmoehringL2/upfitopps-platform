@@ -30,6 +30,8 @@ import { listIndustriesAction } from "@/lib/prep/actions";
 import { CLIENT_COMPANY_COLUMNS, COMPANY_COLUMNS, CONTACT_COLUMNS, type ExportVariant, companyToRow, contactToRow, toCsv } from "@/lib/prep/of-columns";
 import { companyWebsite } from "@/lib/prep/company-website";
 import { stripPoBox } from "@/lib/prep/po-box";
+import { addrKey } from "@/lib/match/suggest";
+import { parseAddressType, type AddressType } from "@/lib/address-type";
 
 async function requireL2(): Promise<boolean> {
   const ctx = await getAuthContext();
@@ -714,6 +716,30 @@ async function websiteStatuses(comps: { id: string; website: string | null }[]):
   return out;
 }
 
+/** Residential / commercial for the export, by company: the USPS result for the
+ * street the company still carries. An address a reviewer typed in has no USPS
+ * result, and records that disagree settle nothing, so both are left out. */
+async function addressTypes(comps: { id: string; address: string | null }[]): Promise<Map<string, AddressType>> {
+  const out = new Map<string, AddressType>();
+  if (!comps.length) return out;
+  const street = new Map(comps.map((c) => [c.id, addrKey(stripPoBox(c.address))]));
+  const rows = await getPrepDb()
+    .select({ companyId: prepCompanyLinks.companyId, street: prepSourceRecords.street, rdi: prepSourceRecords.rdi })
+    .from(prepCompanyLinks)
+    .innerJoin(prepSourceRecords, eq(prepSourceRecords.id, prepCompanyLinks.sourceRecordId))
+    .where(inArray(prepCompanyLinks.companyId, comps.map((c) => c.id)));
+  const conflicts = new Set<string>();
+  for (const r of rows) {
+    const type = parseAddressType(r.rdi);
+    const key = street.get(r.companyId);
+    if (!type || !key || addrKey(r.street) !== key) continue;
+    if (out.has(r.companyId) && out.get(r.companyId) !== type) conflicts.add(r.companyId);
+    out.set(r.companyId, type);
+  }
+  for (const id of conflicts) out.delete(id);
+  return out;
+}
+
 /** Commit a company's whole review card at once, then resolve it: write the
  * edited company fields + each contact (update existing, insert new, delete
  * removed), all against the company/contact records, and record the resolve
@@ -922,8 +948,9 @@ export async function exportRunAction(
   const comps = await readyCompanies(runId, filter);
   // The run's tool is the OF `source`; owner email (client runs, CP-3) is on the company.
   const siteStatus = await websiteStatuses(comps);
+  const addrType = await addressTypes(comps);
   const companyRows = comps.map((c) =>
-    companyToRow(c as unknown as Record<string, unknown>, { source: run.tool, ownerEmail: c.ownerEmail ?? "", websiteStatus: siteStatus.get(c.id) }),
+    companyToRow(c as unknown as Record<string, unknown>, { source: run.tool, ownerEmail: c.ownerEmail ?? "", websiteStatus: siteStatus.get(c.id), addressType: addrType.get(c.id) }),
   );
   // Contacts nobody has looked at go out as possible contacts. A resolved card, a
   // contact added by hand, or the distributor's own list (client run) settles it.
@@ -970,8 +997,9 @@ export async function auditCsvAction(runId: string): Promise<{ csv: string } | {
   const comps = await prep.select().from(prepCompanies).where(eq(prepCompanies.runId, runId)).orderBy(asc(prepCompanies.name));
   const cols = [...COMPANY_COLUMNS, "pipeline_state", "hold_reason"];
   const siteStatus = await websiteStatuses(comps);
+  const addrType = await addressTypes(comps);
   const rows = comps.map((c) => ({
-    ...companyToRow(c as unknown as Record<string, unknown>, { websiteStatus: siteStatus.get(c.id) }),
+    ...companyToRow(c as unknown as Record<string, unknown>, { websiteStatus: siteStatus.get(c.id), addressType: addrType.get(c.id) }),
     pipeline_state: c.pipelineState,
     hold_reason: c.holdReason ?? "",
   }));

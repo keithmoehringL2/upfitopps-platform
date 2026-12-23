@@ -24,6 +24,8 @@ import {
 } from "@/lib/rep/actions";
 import { showToast } from "@/lib/rep/toast";
 import type { CompanyDetailsRow } from "@/lib/rep/company-details";
+import { ADDRESS_TYPES, ADDRESS_TYPE_LABEL } from "@/lib/address-type";
+import { AddressTypeTag } from "@/app/address-type-tag";
 import { fmtPriority } from "@/lib/rep/priority";
 
 /** Owner picker data for the company details form: current owner and the team's active reps. */
@@ -92,12 +94,12 @@ export function CompanyNotes({ companyId, initial }: { companyId: string; initia
 }
 
 type DetailDraft = Record<Exclude<keyof CompanyDetailFields, "totalVehicles" | "truckCount" | "vanCount">, string> & {
-  totalVehicles: string; truckCount: string; vanCount: string;
+  addressType: string; totalVehicles: string; truckCount: string; vanCount: string;
 };
 
 const toDraft = (c: CompanyDetailsRow): DetailDraft => ({
   phone: c.phone ?? "", email: c.email ?? "", website: c.website ?? "", address: c.address ?? "", city: c.city ?? "",
-  state: c.state ?? "", zip: c.zip ?? "", industryPrimary: c.industryPrimary ?? "",
+  state: c.state ?? "", zip: c.zip ?? "", addressType: c.addressType ?? "", industryPrimary: c.industryPrimary ?? "",
   totalVehicles: c.totalVehicles?.toString() ?? "", truckCount: c.truckCount?.toString() ?? "", vanCount: c.vanCount?.toString() ?? "",
 });
 
@@ -165,6 +167,7 @@ function CompanyDetailsForm({
     start(async () => {
       const res = await updateCompanyDetailsAction(companyId, {
         phone: f.phone, email: f.email, website: f.website, address: f.address, city: f.city, state: f.state, zip: f.zip,
+        addressType: f.addressType,
         industryPrimary: f.industryPrimary,
         totalVehicles: toCount(f.totalVehicles), truckCount: toCount(f.truckCount), vanCount: toCount(f.vanCount),
       });
@@ -205,6 +208,12 @@ function CompanyDetailsForm({
         {input("state", "State", { maxLength: 2, autoCapitalize: "characters" })}
         {input("zip", "ZIP", { inputMode: "numeric" })}
       </div>
+      <Field label="Address type">
+        <select className="input" value={f.addressType} onChange={(e) => setF({ ...f, addressType: e.target.value })} style={{ minHeight: 44, fontSize: 15 }}>
+          <option value="">Not set</option>
+          {ADDRESS_TYPES.map((t) => (<option key={t} value={t}>{ADDRESS_TYPE_LABEL[t]}</option>))}
+        </select>
+      </Field>
       {input("industryPrimary", "Industry")}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 10 }}>
         {input("totalVehicles", "Vehicles", { inputMode: "numeric" })}
@@ -322,8 +331,11 @@ export function CompanyActions({
       <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 14, color: "var(--neutral-800)", lineHeight: 1.45, paddingTop: 2 }}>
         {details.address || line2 ? (
           <>
-            {details.address && <span>{details.address}</span>}
-            {line2 && <span>{line2}</span>}
+            <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span>{details.address || line2}</span>
+              <AddressTypeTag type={details.addressType} />
+            </span>
+            {details.address && line2 && <span>{line2}</span>}
           </>
         ) : (
           <span style={{ color: "var(--neutral-700)" }}>No address on file</span>

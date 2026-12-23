@@ -15,6 +15,7 @@
     "city": { "type": ["string", "null"] },
     "state": { "type": ["string", "null"], "pattern": "^$|^[A-Za-z]{2}$" },
     "zip": { "type": "string", "pattern": "^\\d{5}$" },
+    "address_type": { "type": ["string", "null"], "enum": ["residential", "commercial", null, ""], "description": "USPS result for the street address. Blank = unknown." },
     "phone": { "type": ["string", "null"], "description": "E.164 or 10-digit. Optional." },
     "email": { "type": ["string", "null"], "description": "Company (general) email, e.g. info@. Not imported yet." },
     "website": { "type": ["string", "null"] },

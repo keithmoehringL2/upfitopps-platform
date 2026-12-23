@@ -22,6 +22,7 @@
 
 import { rootDomain } from "@/lib/util/domain";
 import { PREP_ONLY_COMPANY_COLUMNS } from "@/lib/prep/of-columns";
+import { parseAddressType, type AddressType } from "@/lib/address-type";
 import { suggestMatches, nameKey, addrKey, type MatchTarget, type ScoredMatch } from "@/lib/match/suggest";
 
 export interface ImportField {
@@ -42,6 +43,7 @@ export const IMPORT_FIELDS: ImportField[] = [
   { key: "city", label: "City", required: false },
   { key: "state", label: "State", required: false },
   { key: "zip", label: "ZIP code", required: true },
+  { key: "address_type", label: "Address type (residential / commercial)", required: false },
   { key: "phone", label: "Phone", required: false },
   { key: "website", label: "Website", required: false },
   { key: "vio_industry", label: "Industry (VIO primary)", required: false },
@@ -102,6 +104,7 @@ const FIELD_ALIASES: Record<string, string> = {
   address: "address", "street address": "address", street: "address",
   city: "city", state: "state",
   zip: "zip", "zip code": "zip", "postal code": "zip",
+  "address type": "address_type", rdi: "address_type",
   phone: "phone",
   website: "website", url: "website",
   "vio industry": "vio_industry", industry: "vio_industry", "primary industry": "vio_industry",
@@ -178,6 +181,7 @@ export interface MappedRecord {
   fields: {
     name: string; // final display name (city appended on a collision)
     address: string | null; city: string | null; state: string | null; zip: string | null;
+    addressType: AddressType | null; // null = column absent, blank or unknown
     phone: string | null; website: string | null;
     industryPrimary: string | null;
     totalVehicles: number | null; truckCount: number | null; vanCount: number | null;
@@ -364,6 +368,7 @@ export function runDryRun(
         city: rec.city || null,
         state: rec.state || null,
         zip: rec.zip || null,
+        addressType: parseAddressType(rec.address_type),
         phone: rec.phone || null,
         website: rec.website || null,
         industryPrimary: rec.vio_industry || null,

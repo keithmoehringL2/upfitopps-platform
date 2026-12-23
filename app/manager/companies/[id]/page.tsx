@@ -8,6 +8,7 @@ import { ManagerShell } from "../../manager-shell";
 import { LogOutcomeForm } from "@/app/rep/company/[id]/log-form";
 import { CompanyNotes, CompanyDetailsEditor, ContactsSection, OpportunitiesSection, PriorityPicker } from "@/app/rep/company/[id]/detail-extras";
 import { pickCompanyDetails } from "@/lib/rep/company-details";
+import { AddressTypeTag } from "@/app/address-type-tag";
 import { ToastHost } from "@/app/rep/toast-host";
 
 // Manager company profile: the full company record for any company in the
@@ -90,7 +91,12 @@ export default async function ManagerCompanyPage({
             {company.industryPrimary && (
               <div style={{ fontSize: 15, color: "var(--neutral-800)" }}>{company.industryPrimary}</div>
             )}
-            {address && <div style={{ fontSize: 15, color: "var(--neutral-800)" }}>{address}</div>}
+            {address && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 15, color: "var(--neutral-800)" }}>
+                <span>{address}</span>
+                <AddressTypeTag type={company.addressType} />
+              </div>
+            )}
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 4 }}>
               <span className={`tag ${stateClass}`}>{stateLabel}</span>
               <span className="tag tag-neutral">Owner: {ownerEmail ?? "Unassigned"}</span>

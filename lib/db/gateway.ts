@@ -39,7 +39,8 @@ import {
   type ImportDecisions,
   type ContactRecord,
 } from "../import/engine";
-import { suggestMatches, type MatchTarget } from "../match/suggest";
+import { addrKey, suggestMatches, type MatchTarget } from "../match/suggest";
+import { parseAddressType, type AddressType } from "../address-type";
 import { rootDomain } from "../util/domain";
 import type { AuthContext } from "../auth/context";
 import { isManufacturerRole } from "../auth/context";
@@ -173,13 +174,14 @@ async function buildImportContext(distributorId: string): Promise<DryRunContext>
 /** The company columns an import writes (and a rollback restores). */
 function descriptiveFields(f: {
   name: string; address: string | null; city: string | null; state: string | null; zip: string | null;
+  addressType: AddressType | null;
   phone: string | null; website: string | null; industryPrimary: string | null;
   totalVehicles: number | null; truckCount: number | null; vanCount: number | null; fleetMix: unknown;
   priorityScore: string | null; priorityExplanation: string | null; touchIntervalDays: number | null;
   placeId: string | null; latitude: number | null; longitude: number | null;
 }) {
   return {
-    name: f.name, address: f.address, city: f.city, state: f.state, zip: f.zip,
+    name: f.name, address: f.address, city: f.city, state: f.state, zip: f.zip, addressType: f.addressType,
     phone: f.phone, website: f.website, industryPrimary: f.industryPrimary,
     totalVehicles: f.totalVehicles, truckCount: f.truckCount, vanCount: f.vanCount, fleetMix: f.fleetMix,
     priorityScore: f.priorityScore, priorityExplanation: f.priorityExplanation, touchIntervalDays: f.touchIntervalDays,
@@ -1432,6 +1434,13 @@ export const data = {
         if (set.placeId == null) delete set.placeId;
         if (set.latitude == null) delete set.latitude;
         if (set.longitude == null) delete set.longitude;
+        // Same for the address type, unless the street changed (the old type
+        // says nothing about the new address).
+        const sameStreet = set.address === undefined || addrKey(set.address) === addrKey(ex.address);
+        if (set.addressType == null) {
+          if (sameStreet) delete set.addressType;
+          else set.addressType = null;
+        }
         // Type only moves prospect → customer on update: a rep's opp or customer
         // is never knocked back to prospect by a re-import.
         if (rec.lifecycleState === "customer" && ex.lifecycleState === "prospect") {
@@ -2175,6 +2184,7 @@ export const data = {
     companyId: string,
     fields: {
       phone?: string; email?: string; website?: string; address?: string; city?: string; state?: string; zip?: string;
+      addressType?: string;
       industryPrimary?: string; totalVehicles?: number | null; truckCount?: number | null; vanCount?: number | null;
     },
   ) {
@@ -2197,12 +2207,12 @@ export const data = {
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ForbiddenError("Enter a valid company email address.");
     const after = {
       phone: t(fields.phone), email, website, address: t(fields.address), city: t(fields.city),
-      state: t(fields.state), zip: t(fields.zip), industryPrimary: t(fields.industryPrimary),
+      state: t(fields.state), zip: t(fields.zip), addressType: parseAddressType(fields.addressType), industryPrimary: t(fields.industryPrimary),
       totalVehicles: n(fields.totalVehicles), truckCount: n(fields.truckCount), vanCount: n(fields.vanCount),
     };
     const before = {
       phone: target.phone, email: target.email, website: target.website, address: target.address, city: target.city,
-      state: target.state, zip: target.zip, industryPrimary: target.industryPrimary,
+      state: target.state, zip: target.zip, addressType: target.addressType, industryPrimary: target.industryPrimary,
       totalVehicles: target.totalVehicles, truckCount: target.truckCount, vanCount: target.vanCount,
     };
     await db

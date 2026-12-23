@@ -1616,12 +1616,24 @@ def export_run(conn: psycopg.Connection, job: dict[str, Any]) -> int:
             (run_id,),
         ).fetchall()
     }
+    # Same idea for residential / commercial: only the USPS result for the street
+    # the company kept, and only when its records agree.
+    addr_types: dict[Any, set[str]] = {}
+    for r in conn.execute(
+        "SELECT l.company_id, s.rdi FROM prep_company_links l "
+        "JOIN prep_source_records s ON s.id = l.source_record_id "
+        "JOIN prep_companies c ON c.id = l.company_id WHERE c.run_id=%s "
+        "AND lower(s.rdi) IN ('residential','commercial') AND lower(trim(s.street)) = lower(trim(c.address))",
+        (run_id,),
+    ).fetchall():
+        addr_types.setdefault(r["company_id"], set()).add(r["rdi"].lower())
     comp_rows: list[dict] = []
     cont_rows: list[dict] = []
     for c in comps:
         comp_rows.append(export.company_row(
             dict(c), source=source, owner_email=c.get("owner_email") or "",
             website_status=site_status.get((c["id"], c["website"])) or "",
+            address_type=next(iter(addr_types[c["id"]])) if len(addr_types.get(c["id"], ())) == 1 else "",
         ))
         for k in conn.execute(
             "SELECT * FROM prep_contacts WHERE company_id=%s ORDER BY last_name, first_name", (c["id"],)

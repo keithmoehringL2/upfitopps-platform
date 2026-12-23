@@ -57,6 +57,8 @@ export const suppressionEnum = pgEnum("suppression_kind", ["remove", "dnc"]);
 // Where a company's record came from. Ranked local_search < vio < customer_data:
 // a higher source takes a record over (the distributor's own customer data owns
 // a company VIO also found), never the reverse. Manual entries are customer_data.
+export const addressTypeEnum = pgEnum("address_type", ["residential", "commercial"]);
+
 export const leadSourceEnum = pgEnum("lead_source", ["local_search", "vio", "customer_data"]);
 
 // Who set a company's current follow-up date: the rep chose it, or the system
@@ -232,6 +234,9 @@ export const company = pgTable(
     city: text("city"),
     state: text("state"),
     zip: text("zip"),
+    // Residential / commercial for the street address: USPS (data prep) or set on
+    // the company record. Null = unknown.
+    addressType: addressTypeEnum("address_type"),
     website: text("website"),
     phone: text("phone"),
     email: text("email"), // company (general) email, e.g. info@
